@@ -1094,10 +1094,6 @@ class AssemblyViewer {
     }
 
     _multiplayerUrl() {
-        // Allow manual override via ?mp=wss://... for debugging.
-        const override = new URLSearchParams(location.search).get('mp');
-        if (override) return override;
-
         // The deployed Cloudflare Durable Object worker URL — used for any
         // host that isn't local. The local dev server uses /ws on the same
         // origin instead.
@@ -1105,6 +1101,10 @@ class AssemblyViewer {
 
         const host = location.hostname;
         if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0') {
+            // ?mp=wss://... tries another room server. Only on a local copy:
+            // on the live site a link could otherwise send visitors anywhere.
+            const override = new URLSearchParams(location.search).get('mp');
+            if (override) return override;
             const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
             return `${proto}//${location.host}/ws`;
         }
