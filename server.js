@@ -20,6 +20,7 @@ const MIME = {
     '.ico':  'image/x-icon',
     '.png':  'image/png',
     '.jpg':  'image/jpeg',
+    '.woff2': 'font/woff2',
     '.jpeg': 'image/jpeg',
     '.txt':  'text/plain; charset=utf-8',
     '.asm':  'text/plain; charset=utf-8',

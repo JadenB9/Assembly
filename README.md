@@ -8,7 +8,7 @@ flying around and trade shots.
 
 Live at [j4den.com/assembly](https://j4den.com/assembly).
 
-![The bubble sort sample, light theme](docs/screenshot.jpg)
+![The hello world sample, light theme](docs/screenshot.jpg)
 
 ## Running it locally
 
@@ -33,10 +33,10 @@ can see each other.
 - **Click a block or a line number** — select it, open the detail panel,
   and glide the camera over to it
 - **N / P** — next / previous block in program order (the detail panel has
-  the same buttons, plus *fly to*)
+  the same buttons, plus **Fly to it**)
 - **Click empty space or F** — shoot, **R** — reload
 - **Esc** — release the mouse, **H** — show / hide the controls panel
-- **Ctrl+Enter** (⌘+Enter on a Mac) in the editor — compile
+- **Ctrl+Enter** (⌘+Enter on a Mac) in the editor — assemble
 - On a phone: drag to look, tap a block to inspect, and use the on-screen
   pad to walk, fly and shoot
 
@@ -49,22 +49,21 @@ work; files over 3000 lines are cut off so the view stays smooth.
 The editor has a line-number gutter that stays in step with the 3D view:
 selecting a block highlights its line, and clicking a line number selects
 its block. A jump to a label that isn't in the file (usually a typo) turns
-that line number red and shows up as *unresolved* in the stats bar —
+that line number red and is counted in the line under the editor —
 `extern` names and GAS `foo@PLT` calls are left alone.
 
-**copy link** puts the source in the page address (deflated, then
+**Copy link** puts the source in the page address (deflated, then
 base64) and copies it, so a program can be shared with a URL and nothing
-ever touches a server. **download** saves whatever is in the editor as a
-file. **share** pushes the code to everyone in the multiplayer room.
+ever touches a server. **Download** saves whatever is in the editor as a
+file. **Share with room** pushes the code to everyone in the multiplayer room.
 
 ## Light and dark
 
-The sun / moon button in the title bar switches the theme. It uses the
+The theme button in the title bar switches the theme. It uses the
 same `localStorage.theme` key as the rest of j4den.com, so the choice
 carries across the site, and with nothing saved it follows the device.
 Block colors stay the same in both themes so the legend keeps its
-meaning; the backdrop, fog, grid and the text chips on each block are
-redrawn in place.
+meaning; the backdrop, fog and grid change in place.
 
 ## How the layout works
 
@@ -94,12 +93,17 @@ projectiles for the same reason.
 ```
 server.js            Static file server + WebSocket relay (plain node:http + ws)
 sample.asm           Example input
-test/                Parser tests (node --test)
+test/                Tests (node --test)
 docs/screenshot.jpg  The picture above
 public/
-  index.html         UI shell, editor + gutter, HUD, theme toggle, share link
+  index.html         The page
+  style.css          Its look: a listing on striped printer paper
+  boot.js            Sets the theme before the first paint
+  app.js             Editor, gutter, details, files, share link
   engine.js          Three.js scene, controls, combat, multiplayer client
   parser.js          .asm → instruction list (labels, sections, jump targets)
+  opcodes.js         What each instruction does and which category it is in
   samples.js         The built-in sample programs
+  fonts/             Azeret Mono and Atkinson Hyperlegible Next, with their licenses
   vendor/three.min.js
 ```

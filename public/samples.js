@@ -5,7 +5,7 @@
 const ASM_SAMPLES = [
 {
     name: 'hello.asm',
-    title: 'hello world',
+    title: 'Hello world',
     source: `section .data
     hello_msg db 'Hello, Assembly!', 0xA, 0
     hello_len equ $ - hello_msg
@@ -57,7 +57,7 @@ multiply:
 },
 {
     name: 'loop.asm',
-    title: 'loops and local labels',
+    title: 'Loops and local labels',
     source: `; sum the numbers 1..10, then count the set bits of the result
 section .data
     total   dd 0
@@ -102,7 +102,7 @@ popcount:
 },
 {
     name: 'strings.asm',
-    title: 'string ops (64-bit)',
+    title: 'String instructions, 64-bit',
     source: `; strlen + reverse with the string instructions
 section .data
     text    db "assembly", 0
@@ -164,7 +164,7 @@ reverse:
 },
 {
     name: 'gcd.s',
-    title: 'gcd (gcc -S output)',
+    title: 'Greatest common divisor, from gcc -S',
     source: `	.file	"gcd.c"
 	.text
 	.globl	gcd
@@ -225,7 +225,7 @@ main:
 },
 {
     name: 'sort.asm',
-    title: 'bubble sort (nested loops)',
+    title: 'Bubble sort, nested loops',
     source: `; bubble sort an array of dwords, then print it one digit per line
 section .data
     nums    dd 5, 3, 9, 1, 7, 2, 8, 6, 4, 0

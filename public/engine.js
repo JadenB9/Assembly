@@ -1,128 +1,114 @@
-// First-person 3D viewer for parsed assembly, with light combat and
-// multiplayer when a server is reachable. The viewer falls back to a clean
-// single-player experience if the websocket can't connect (e.g. on
-// j4den.com where the page is served statically).
+// The 3D room: one block for every line of the program, on a staircase that winds up
+// around a column, with jumps drawn as arcs to their labels. Also the shooting, and the
+// other people in the room when a server can be reached.
 //
-// Layout: each section becomes a vertical band. Instructions inside a
-// section spiral around a column so you can walk between them. Jump
-// instructions draw arcs to their label targets so control flow is visible.
+// Files can run to thousands of lines, so all blocks share one instanced mesh, all lettering
+// is one mesh cut from a single sheet of characters, and all arcs are one mesh. A frame is
+// only drawn when something in it has changed.
 
-const PALETTE = {
-    section:  0x3a3a3a,
-    label:    0xd4a050,
-    move:     0x6a9955,
-    arith:    0xd4a050,
-    cmp:      0x569cd6,
-    logic:    0x4ec9b0,
-    jump:     0xd16969,
-    sys:      0xc586c0,
-    strop:    0xdcdcaa,
-    data:     0x808080,
-    directive:0x404040,
-    other:    0x666666
+const INK = 0x17231d;
+
+// Block colors by category. The page uses the same list for its legend and line numbers.
+// They are all light enough for ink lettering, on the shaded sides too.
+const COLORS = {
+    move:  '#f0bd3a',
+    arith: '#94c97a',
+    logic: '#6cc7b4',
+    cmp:   '#87b9ea',
+    jump:  '#ee8a72',
+    sys:   '#c9a5e6',
+    strop: '#eadf7c',
+    other: '#c4c1b6',
+    label: '#fdfdf6',
+    data:  '#a9bcc6',
+    directive: '#96a59c'
 };
 
-// The scene follows the page theme: backdrop, fog, grid and the text chips
-// on each block. Block colors (PALETTE) are the same in both so the legend
-// keeps meaning the same thing.
 const THEMES = {
-    dark: {
-        bg: 0x0a0a0a, grid: [0x1a1a1a, 0x141414], ring: 0x3a3a3a,
-        chip: 'rgba(12,12,12,0.72)', chipLine: 'rgba(60,60,60,0.8)', tag: 'rgba(12,12,12,0.82)',
-        text: { label: '#d4a050', text: '#cccccc', data: '#b0b0b0' }
-    },
-    light: {
-        bg: 0xe4e2db, grid: [0xc8c5bc, 0xd7d4cc], ring: 0xa39f94,
-        chip: 'rgba(250,249,246,0.9)', chipLine: 'rgba(120,116,106,0.7)', tag: 'rgba(250,249,246,0.92)',
-        text: { label: '#8a5a10', text: '#2a2925', data: '#5a564d' }
-    }
+    light: { bg: 0xd3dfd6, ground: 0xc3d2c7, grid: 0xa9bcae, ring: 0x7d9386, arc: 0xa92f20, picked: 0x17231d, section: 0x1c5a44, sectionText: 0xffffff },
+    dark:  { bg: 0x1b302a, ground: 0x223b34, grid: 0x34524a, ring: 0x5a7f78, arc: 0xff9a86, picked: 0xffffff, section: 0xbfe3c4, sectionText: INK }
 };
 
-// Layout tuning
-const ROW_GAP = 1.5;
-const SEC_GAP = 4.0;
-const RADIUS  = 11;
-const TURN    = 0.48;
-const MAX_NODES   = 3000;            // big files get truncated so the GPU doesn't choke
-const LABEL_RANGE = 70;              // text sprites past this are hidden (unreadable anyway)
-const FLY_SECS    = 0.6;             // camera glide when jumping to an instruction
-const FLY_OUT     = 7;               // how far outside the column the camera parks
+// Layout
+const RADIUS   = 11;
+const TURN     = 0.46;             // radians from one step to the next
+const STEP     = 1.35;             // height of a step
+const SECTION_GAP = 3;
+const BLOCK_H  = 1;
+const BLOCK_D  = 0.9;
+const LETTER   = 0.36;             // width of a character on a block
+const MAX_CHARS = 34;
+const MAX_NODES = 3000;
+const FLY_SECS = 0.6;
 
-// Look tuning
+const EYE_HEIGHT = 1.2;
 const MOUSE_LOOK = 0.0022;
-const DRAG_LOOK  = 0.005;            // drag-to-look when pointer lock isn't active (touch, Brave)
-const KEY_LOOK   = 1.8;              // radians/sec for arrow keys
-const DRAG_START = 6;                // px before a press counts as a drag instead of a click
+const DRAG_LOOK  = 0.005;          // drag to look when the mouse can't be locked (touch, Brave)
+const KEY_LOOK   = 1.8;            // radians per second for the arrow keys
+const DRAG_START = 6;              // px before a press counts as a drag instead of a click
 
-// Combat tuning
 const MAX_HEALTH       = 100;
 const MAX_AMMO         = 50;
 const START_AMMO       = 10;
 const SHOT_COOLDOWN_MS = 180;
 const RESPAWN_MS       = 5000;
-const PROJECTILE_SPEED = 0.9;        // world units per simulation step
-const PROJECTILE_LIFE  = 180;        // frames
+const PROJECTILE_SPEED = 0.9;      // world units per simulation step
+const PROJECTILE_LIFE  = 180;      // simulation steps
 const HIT_RADIUS       = 1.4;
 const DAMAGE_PER_HIT   = 25;
-const MOVE_TICK_MS     = 60;         // throttle cameraMove emissions
-const MAX_PROJECTILES  = 64;         // a spamming remote player can't fill the scene
+const MOVE_TICK_MS     = 60;       // how often a moving player reports in
+const MAX_PROJECTILES  = 64;       // a spamming remote player can't fill the scene
 
-// Named socket hex colors we'll actually rely on for client palette
+const MY_SHOT = 0xd9820f;
+const THEIR_SHOT = 0xc8321f;
 const AVATAR_COLORS = ['#d4a050', '#6a9955', '#569cd6', '#d16969', '#c586c0', '#4ec9b0', '#dcdcaa', '#9cdcfe'];
+
+// The sheet of characters: a 16 x 8 grid on a 1024 px square
+const CELL_W = 64;
+const CELL_H = 128;
+const FONT_PX = 92;
+
+const colorKey = (node) => (node.kind === 'instruction' ? node.category : node.kind);
 
 class AssemblyViewer {
     constructor(host, opts) {
         this.host = host;
-        this.theme = (opts && opts.theme === 'light') ? 'light' : 'dark';
+        this.theme = opts && opts.theme === 'light' ? 'light' : 'dark';
         this.nodes = [];
-        this.meshes = [];
-        this.pickables = [];       // meshes you can click to inspect
-        this.labels = [];          // text sprites, culled by distance
-        this.edges = [];
-        this.selected = null;
-        this.hovered = null;
+        this.selected = null;      // node
+        this.hovered = null;       // node
+        this.status = 'connecting';
 
-        // --- Scene ---
         this.scene = new THREE.Scene();
-        this.scene.background = new THREE.Color(THEMES[this.theme].bg);
-        this.scene.fog = new THREE.Fog(THEMES[this.theme].bg, 40, 180);
+        this.scene.background = new THREE.Color();
+        this.scene.fog = new THREE.Fog(0, 45, 190);
+        this.camera = new THREE.PerspectiveCamera(60, host.clientWidth / Math.max(1, host.clientHeight), 0.1, 1200);
 
-        const w = host.clientWidth;
-        const h = host.clientHeight;
-        this.camera = new THREE.PerspectiveCamera(60, w / h, 0.1, 1200);
-
-        // Pixel ratio is capped at 2, and drops toward 1 if frames keep
-        // coming in slow (phones with a 3x screen and a big file).
+        // Capped at 2, and lowered if frames keep coming in slow (a phone with a 3x screen).
         this.dprCap = 2;
         this.slowFrames = 0;
         this.renderer = new THREE.WebGLRenderer({ antialias: true });
         this.renderer.setPixelRatio(this._pixelRatio());
-        this.renderer.setSize(w, h);
+        this.renderer.setSize(host.clientWidth, host.clientHeight);
         const dom = this.renderer.domElement;
         dom.tabIndex = 0;
         dom.setAttribute('role', 'application');
-        dom.setAttribute('aria-label', '3D view of the program. W A S D to move, arrow keys to look, click to lock the mouse.');
-        host.appendChild(dom);
+        dom.setAttribute('aria-label', '3D view of the program. W A S D to walk, arrow keys to look, N and P for the next and previous block.');
+        host.prepend(dom);
 
-        // Geometries are shared by every node of the same kind, so the GPU
-        // gets one buffer per shape instead of one per instruction.
         this.geo = {
-            insn:      new THREE.BoxGeometry(1.6, 0.5, 0.9),
-            data:      new THREE.BoxGeometry(1.4, 0.5, 0.8),
-            label:     new THREE.ConeGeometry(0.55, 1.6, 6),
-            directive: new THREE.TorusGeometry(0.3, 0.08, 8, 16),
-            section:   new THREE.CylinderGeometry(RADIUS + 3, RADIUS + 3, 0.2, 64, 1, true),
-            bullet:    new THREE.SphereGeometry(0.1, 8, 8),
-            trail:     new THREE.CylinderGeometry(0.04, 0.16, 0.8, 8),
-            flash:     new THREE.SphereGeometry(0.25, 8, 8),
-            spark:     new THREE.SphereGeometry(0.06, 4, 4)
+            box:    new THREE.BoxGeometry(1, 1, 1),
+            bullet: new THREE.SphereGeometry(0.1, 8, 8),
+            trail:  new THREE.CylinderGeometry(0.04, 0.16, 0.8, 8),
+            flash:  new THREE.SphereGeometry(0.25, 8, 8),
+            spark:  new THREE.SphereGeometry(0.06, 4, 4)
         };
 
         this.raycaster = new THREE.Raycaster();
         this.pointer = new THREE.Vector2();
         this.clock = new THREE.Clock();
+        this.reducedMotion = window.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
 
-        // --- Input state ---
         this.keys = { w:false, a:false, s:false, d:false, space:false, ctrl:false, shift:false,
                       left:false, right:false, up:false, down:false };
         this.drag = null;          // { x, y, moved } while a press on the canvas is held
@@ -131,31 +117,31 @@ class AssemblyViewer {
         this._forward = new THREE.Vector3();
         this._right = new THREE.Vector3();
         this._tmp = new THREE.Vector3();
-        this._labelPos = new THREE.Vector3();
-        this._frame = 0;
+        this._seenPos = new THREE.Vector3();
+        this._seenTurn = new THREE.Quaternion();
+        this._dirty = true;
         this.lookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
         this.pointerLocked = false;
         this.homePos = new THREE.Vector3(25, 6, 25);
         this.homeLook = new THREE.Vector3(0, 2, 0);
         this.flight = null;        // { from, to, qFrom, qTo, t } while gliding to a block
 
-        // --- Combat state ---
         this.health = MAX_HEALTH;
         this.ammo = START_AMMO;
         this.isDead = false;
-        this.lastShotAt = 0;
+        this.lastShotAt = -Infinity;
         this.projectiles = [];
+        this.effects = [];         // { mesh, drift, life, span }
         this.respawnTimer = null;
 
-        // --- Multiplayer state ---
         this.socket = null;
         this.self = null;
         this.multiplayerOnline = false;
         this.everOnline = false;
-        this.remote = new Map();           // id -> { data, group, label }
+        this.remote = new Map();   // id -> { data, group, label, target }
         this._lastMoveEmit = 0;
 
-        // --- Callbacks for the host HTML to wire up ---
+        // The page fills these in.
         this.onSelect = () => {};
         this.onStats = () => {};
         this.onHealth = () => {};
@@ -166,64 +152,186 @@ class AssemblyViewer {
         this.onShared = () => {};
         this.onLock = () => {};
 
-        this._setupLights();
-        this._setupGround();
+        this._setupRoom();
+        this._setupLettering();
+        this._paintRoom();
         this._bindEvents();
         this._initMultiplayer();
-
-        // Kick off render loop and seed UI
         this._loop();
     }
 
-    // ===== Scene setup =====
+    // ===== The room =====
 
-    _setupLights() {
-        this.scene.add(new THREE.AmbientLight(0xffffff, 0.35));
-        const key = new THREE.DirectionalLight(0xffffff, 0.7);
-        key.position.set(40, 60, 30);
-        this.scene.add(key);
-        const rim = new THREE.DirectionalLight(0xd4a050, 0.25);
-        rim.position.set(-30, 20, -40);
-        this.scene.add(rim);
+    _setupRoom() {
+        this.scene.add(new THREE.HemisphereLight(0xffffff, 0xc4d0c6, 0.92));
+        const sun = new THREE.DirectionalLight(0xffffff, 0.2);
+        sun.position.set(30, 60, 45);
+        this.scene.add(sun);
+
+        this.ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshBasicMaterial());
+        this.ground.rotation.x = -Math.PI / 2;
+        this.ground.position.y = -1.06;
+        this.scene.add(this.ground);
+
+        this.ringMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+        this.arcMat = new THREE.MeshBasicMaterial();
+        this.pickedMat = new THREE.MeshBasicMaterial();
+        this.blockMat = new THREE.MeshLambertMaterial();
+
+        // A frame around the picked block: a slightly bigger box, seen from the inside.
+        this.frame = new THREE.Mesh(this.geo.box, new THREE.MeshBasicMaterial({ side: THREE.BackSide }));
+        this.frame.visible = false;
+        this.scene.add(this.frame);
     }
 
-    _setupGround() {
+    _paintRoom() {
+        const t = THEMES[this.theme];
+        this.scene.background.setHex(t.bg);
+        this.scene.fog.color.setHex(t.bg);
+        this.ground.material.color.setHex(t.ground);
+        this.ringMat.color.setHex(t.ring);
+        this.arcMat.color.setHex(t.arc);
+        this.pickedMat.color.setHex(t.picked);
+        this.frame.material.color.setHex(t.picked);
+
         if (this.grid) {
             this.grid.geometry.dispose();
             this.grid.material.dispose();
             this.scene.remove(this.grid);
         }
-        const [c1, c2] = THEMES[this.theme].grid;
-        this.grid = new THREE.GridHelper(400, 80, c1, c2);
-        this.grid.position.y = -2;
+        this.grid = new THREE.GridHelper(400, 80, t.grid, t.grid);
+        this.grid.position.y = -1;
         this.scene.add(this.grid);
+        this._dirty = true;
     }
 
-    // Called by the page's theme toggle. Everything that was drawn with a
-    // theme color gets redrawn in place, so the camera stays put.
+    /** Everything drawn in a theme color is redrawn in place, so the camera stays put. */
     setTheme(name) {
         name = name === 'light' ? 'light' : 'dark';
         if (name === this.theme) return;
         this.theme = name;
-        const t = THEMES[name];
-        this.scene.background.setHex(t.bg);
-        this.scene.fog.color.setHex(t.bg);
-        this._setupGround();
-        for (const m of this.meshes) {
-            if (!m) continue;
-            if (m.userData.ring) m.material.color.setHex(t.ring);
-            for (const child of m.children) {
-                if (child.userData.chip) this._paintChip(child);
-            }
-        }
-        for (const [, entry] of this.remote) this._relabelAvatar(entry);
+        this._paintRoom();
+        this._paintBlocks();
+        this._letterBlocks();
     }
 
-    // ===== Input / movement =====
+    // ===== Lettering =====
+
+    _setupLettering() {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1024;
+        this.sheet = { canvas, chars: new Map() };
+        this.sheetTex = new THREE.CanvasTexture(canvas);
+        this.sheetTex.flipY = false;
+        this.sheetTex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+        this.letterMat = new THREE.MeshBasicMaterial({
+            map: this.sheetTex, vertexColors: true, transparent: true, depthWrite: false,
+            polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+        });
+        this.letters = null;
+
+        if (document.fonts && document.fonts.load) {
+            document.fonts.load(`600 ${FONT_PX}px "Azeret Mono"`).then(() => {
+                this._drawSheet();
+                for (const [, entry] of this.remote) this._relabelAvatar(entry);
+            }).catch(() => {});
+        }
+    }
+
+    _drawSheet() {
+        const { canvas, chars } = this.sheet;
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.font = `600 ${FONT_PX}px "Azeret Mono", Consolas, monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = '#ffffff';     // the color comes from the vertices
+        for (const [ch, i] of chars) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect((i % 16) * CELL_W, Math.floor(i / 16) * CELL_H, CELL_W, CELL_H);
+            ctx.clip();
+            ctx.fillText(ch, (i % 16 + 0.5) * CELL_W, Math.floor(i / 16) * CELL_H + 92);
+            ctx.restore();
+        }
+        this.sheetTex.needsUpdate = true;
+        this._dirty = true;
+    }
+
+    /** Cell number of a character, or of "?" when the sheet is full. */
+    _cell(ch) {
+        const { chars } = this.sheet;
+        if (!chars.has(ch) && chars.size < 128) chars.set(ch, chars.size);
+        return chars.has(ch) ? chars.get(ch) : chars.get('?');
+    }
+
+    /** Prints every block's line on its outer and inner side, as one mesh. */
+    _letterBlocks() {
+        if (this.letters) {
+            this.letters.geometry.dispose();
+            this.scene.remove(this.letters);
+            this.letters = null;
+        }
+        const nodes = this.nodes;
+        if (!nodes.length) return;
+
+        this._cell('?');
+        const total = nodes.reduce((sum, n) => sum + n.text.length, 0) * 2;
+        const position = new Float32Array(total * 12);
+        const uv = new Float32Array(total * 8);
+        const color = new Float32Array(total * 12);
+        const index = new Uint32Array(total * 6);
+        const ink = new THREE.Color();
+        let q = 0;
+
+        for (const node of nodes) {
+            const { x, y, z } = node.pos;
+            const sin = Math.sin(node.angle);
+            const cos = Math.cos(node.angle);
+            const w = LETTER * node.scale;
+            const h = w * (CELL_H / CELL_W);
+            ink.setHex(node.kind === 'section' ? THEMES[this.theme].sectionText : INK);
+
+            for (const side of [1, -1]) {
+                // "right" for someone facing this side of the block
+                const rx = sin * side;
+                const rz = -cos * side;
+                const px = x + cos * side * (BLOCK_D / 2 + 0.012);
+                const pz = z + sin * side * (BLOCK_D / 2 + 0.012);
+                let along = -(node.text.length * w) / 2;
+                for (const ch of node.text) {
+                    const cell = this._cell(ch);
+                    const u = (cell % 16) / 16;
+                    const v = Math.floor(cell / 16) / 8;
+                    for (let k = 0; k < 4; k++) {
+                        const s = along + (k === 1 || k === 2 ? w : 0);
+                        const top = k > 1;
+                        position.set([px + rx * s, y + (top ? h / 2 : -h / 2), pz + rz * s], q * 12 + k * 3);
+                        uv.set([u + (k === 1 || k === 2 ? 1 / 16 : 0), v + (top ? 0 : 1 / 8)], q * 8 + k * 2);
+                        color.set([ink.r, ink.g, ink.b], q * 12 + k * 3);
+                    }
+                    index.set([0, 1, 2, 0, 2, 3].map((i) => q * 4 + i), q * 6);
+                    along += w;
+                    q++;
+                }
+            }
+        }
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(position, 3));
+        geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+        geo.setAttribute('color', new THREE.BufferAttribute(color, 3));
+        geo.setIndex(new THREE.BufferAttribute(index, 1));
+        this.letters = new THREE.Mesh(geo, this.letterMat);
+        this.letters.renderOrder = 1;
+        this.scene.add(this.letters);
+        this._drawSheet();
+    }
+
+    // ===== Input =====
 
     _bindEvents() {
-        // ResizeObserver catches layout changes (breakpoints, sidebar) that
-        // don't fire a window resize.
+        // ResizeObserver catches layout changes that don't resize the window.
         if (window.ResizeObserver) {
             new ResizeObserver(() => this._resize()).observe(this.host);
         } else {
@@ -236,17 +344,19 @@ class AssemblyViewer {
         dom.addEventListener('pointermove', (e) => this._onPointerMove(e));
         dom.addEventListener('pointerup', (e) => this._onPointerUp(e));
         dom.addEventListener('pointercancel', (e) => this._onPointerUp(e));
+        dom.addEventListener('pointerleave', () => this._hover(null));
         dom.addEventListener('click', (e) => this._onClick(e));
         dom.addEventListener('contextmenu', (e) => e.preventDefault());
 
         document.addEventListener('pointerlockchange', () => {
             this.pointerLocked = document.pointerLockElement === dom;
             this._setCrosshair(this.pointerLocked);
-            if (!this.pointerLocked) this._releaseKeys();
+            if (this.pointerLocked) this._hover(null);
+            else this._releaseKeys();
             this.onLock(this.pointerLocked);
         });
         document.addEventListener('pointerlockerror', () => {
-            this.onNotice('mouse lock blocked — drag the scene to look', 2200);
+            this.onNotice('The browser kept the mouse. Drag the scene to look around.', 2600);
         });
 
         document.addEventListener('mousemove', (e) => {
@@ -257,14 +367,12 @@ class AssemblyViewer {
             this._look(dx * MOUSE_LOOK, dy * MOUSE_LOOK);
         });
 
-        // While locked the left button fires, or inspects whatever is under
-        // the crosshair. (Handled here and not in 'click' so one press can't
-        // count twice.)
+        // While locked, the left button picks whatever is under the crosshair, or fires.
+        // Handled here and not in 'click' so one press can't count twice.
         document.addEventListener('mousedown', (e) => {
             if (!this.pointerLocked || e.button !== 0) return;
-            this.raycaster.setFromCamera({ x: 0, y: 0 }, this.camera);
-            const hits = this.raycaster.intersectObjects(this.pickables, false);
-            if (hits.length) this._select(hits[0].object);
+            const node = this._nodeAt(0, 0);
+            if (node) this._select(node);
             else this.shoot();
         });
 
@@ -274,15 +382,22 @@ class AssemblyViewer {
         window.addEventListener('blur', () => this._releaseKeys());
     }
 
+    /** True when a key press belongs to the page instead: typing, or working a control. */
+    _keyIsForPage(e) {
+        const el = e.target;
+        if (this.pointerLocked || !el || !el.closest) return false;
+        if (el.closest('button, a, summary, input[type="file"]')) return /^(Space|Enter)$/.test(e.code);
+        return !!el.closest('input, textarea, select, [contenteditable]');
+    }
+
     _onKey(e, down) {
-        // Ignore key presses while typing or on a focused button/link, so the
-        // name input doesn't fire shots and Space/Enter still press buttons.
-        // Key-ups always go through so nothing gets stuck held down.
-        const tag = e.target && e.target.tagName;
-        if (down && !this.pointerLocked &&
-            (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A' || tag === 'SELECT' ||
-             (e.target && e.target.isContentEditable))) return;
-        if (down && (e.metaKey || e.altKey)) return;
+        // Key-ups always go through, so nothing gets stuck held down.
+        if (down && (this._keyIsForPage(e) || e.metaKey || e.altKey)) return;
+
+        // Ctrl is also the run key: keep Ctrl+S, Ctrl+D and Ctrl+A from saving, bookmarking or
+        // selecting the page while someone is running through the room.
+        const inRoom = this.pointerLocked || e.target === this.renderer.domElement;
+        if (inRoom && e.ctrlKey && /^Key[ASD]$/.test(e.code)) e.preventDefault();
 
         switch (e.code) {
             case 'KeyW': this.keys.w = down; break;
@@ -294,7 +409,7 @@ class AssemblyViewer {
             case 'ArrowUp':    e.preventDefault(); this.keys.up = down; break;
             case 'ArrowDown':  e.preventDefault(); this.keys.down = down; break;
             case 'Space':
-                e.preventDefault();
+                if (!this._keyIsForPage(e)) e.preventDefault();
                 this.keys.space = down;
                 break;
             case 'ControlLeft':
@@ -303,7 +418,7 @@ class AssemblyViewer {
                 this.keys.ctrl = down;
                 break;
             case 'KeyE':
-                // Alternate run key: on Windows/Linux ctrl+W closes the tab.
+                // The other run key: on Windows and Linux, Ctrl+W closes the tab.
                 this.keys.ctrl = down;
                 break;
             case 'ShiftLeft':
@@ -342,19 +457,19 @@ class AssemblyViewer {
     lockPointer() {
         const dom = this.renderer.domElement;
         if (!dom.requestPointerLock) {
-            this.onNotice('drag the scene to look around', 1800);
+            this.onNotice('Drag the scene to look around.', 1800);
             return;
         }
         try {
-            // Newer browsers return a promise that rejects when lock is refused.
+            // Newer browsers return a promise that rejects when the lock is refused.
             const p = dom.requestPointerLock();
             if (p && p.catch) p.catch(() => {});
-        } catch (_) {}
+        } catch (_) { /* pointerlockerror already told the player */ }
     }
 
     _setCrosshair(on) {
         const el = document.getElementById('crosshair');
-        if (el) el.style.opacity = on ? '1' : '0';
+        if (el) el.style.opacity = on ? '1' : '';
     }
 
     _look(dx, dy) {
@@ -373,46 +488,42 @@ class AssemblyViewer {
         const turnY = (this.keys.down ? 1 : 0) - (this.keys.up ? 1 : 0);
         if (turnX || turnY) this._look(turnX * KEY_LOOK * dt, turnY * KEY_LOOK * dt);
 
-        const speed = (this.keys.ctrl ? 28 : 12) * dt;
+        const ahead = (this.keys.w ? 1 : 0) - (this.keys.s ? 1 : 0);
+        const aside = (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
+        const rise = (this.keys.space ? 1 : 0) - (this.keys.shift ? 1 : 0);
+        if (!ahead && !aside && !rise) return;
 
-        const forward = this._forward;
-        this.camera.getWorldDirection(forward);
+        this.flight = null;
+        const speed = (this.keys.ctrl ? 28 : 12) * dt;
+        const forward = this.camera.getWorldDirection(this._forward);
         forward.y = 0;
         if (forward.lengthSq() < 1e-6) forward.set(0, 0, -1);
         forward.normalize();
         const right = this._right.crossVectors(forward, this.camera.up).normalize();
 
-        let moved = false;
-        if (this.flight && (this.keys.w || this.keys.a || this.keys.s || this.keys.d || this.keys.space || this.keys.shift)) {
-            this.flight = null;
-        }
-        if (this.keys.w) { this.camera.position.addScaledVector(forward, speed); moved = true; }
-        if (this.keys.s) { this.camera.position.addScaledVector(forward, -speed); moved = true; }
-        if (this.keys.d) { this.camera.position.addScaledVector(right, speed); moved = true; }
-        if (this.keys.a) { this.camera.position.addScaledVector(right, -speed); moved = true; }
-        if (this.keys.space) { this.camera.position.y += speed; moved = true; }
-        if (this.keys.shift) { this.camera.position.y -= speed; moved = true; }
+        const pos = this.camera.position;
+        pos.addScaledVector(forward, ahead * speed).addScaledVector(right, aside * speed);
+        pos.y = Math.max(EYE_HEIGHT, pos.y + rise * speed);
 
-        if (this.camera.position.y < 1.2) this.camera.position.y = 1.2;
-
-        if (moved && this.multiplayerOnline && this.self) {
-            const now = performance.now();
-            if (now - this._lastMoveEmit >= MOVE_TICK_MS) {
-                this._lastMoveEmit = now;
-                const p = this.camera.position;
-                this.self.position = { x: p.x, y: p.y, z: p.z };
-                this._send({ type: 'move', position: this.self.position });
-            }
+        const now = performance.now();
+        if (now - this._lastMoveEmit >= MOVE_TICK_MS) {
+            this._lastMoveEmit = now;
+            this._sendPosition();
         }
     }
 
-    _pick(event) {
-        const rect = this.renderer.domElement.getBoundingClientRect();
-        this.pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-        this.pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    _nodeAt(x, y) {
+        if (!this.blocks) return null;
+        this.pointer.set(x, y);
         this.raycaster.setFromCamera(this.pointer, this.camera);
-        const hits = this.raycaster.intersectObjects(this.pickables, false);
-        return hits.length ? hits[0].object : null;
+        const [hit] = this.raycaster.intersectObject(this.blocks, false);
+        return hit ? this.nodes[hit.instanceId] : null;
+    }
+
+    _nodeUnder(event) {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        return this._nodeAt(((event.clientX - rect.left) / rect.width) * 2 - 1,
+                            1 - ((event.clientY - rect.top) / rect.height) * 2);
     }
 
     _onPointerDown(event) {
@@ -423,15 +534,16 @@ class AssemblyViewer {
         if (this.pointerLocked) return;
         if (event.pointerType === 'mouse' && event.button !== 0) return;
         this.drag = { x: event.clientX, y: event.clientY, moved: false };
-        try { this.renderer.domElement.setPointerCapture(event.pointerId); } catch (_) {}
+        try { this.renderer.domElement.setPointerCapture(event.pointerId); } catch (_) { /* pointer already gone */ }
     }
 
     _onPointerUp(event) {
         if (!this.drag) return;
         // A drag shouldn't also count as a click on whatever it ended over.
         this.suppressClick = this.drag.moved;
+        if (this.drag.moved) this._sendPosition();
         this.drag = null;
-        try { this.renderer.domElement.releasePointerCapture(event.pointerId); } catch (_) {}
+        try { this.renderer.domElement.releasePointerCapture(event.pointerId); } catch (_) { /* pointer already gone */ }
     }
 
     _onPointerMove(event) {
@@ -448,114 +560,133 @@ class AssemblyViewer {
             return;
         }
 
-        // Hover highlight only makes sense for a real mouse.
-        if (event.pointerType !== 'mouse') return;
-        const next = this._pick(event);
-        if (next === this.hovered) return;
-        if (this.hovered && this.hovered !== this.selected) {
-            this._setEmissive(this.hovered, this.hovered.userData.glow);
-        }
-        this.hovered = next;
-        if (this.hovered && this.hovered !== this.selected) {
-            this._setEmissive(this.hovered, 0.6);
-        }
-        this.renderer.domElement.style.cursor = next ? 'pointer' : 'crosshair';
+        if (event.pointerType === 'mouse') this._hover(this._nodeUnder(event));
+    }
+
+    _hover(node) {
+        if (node === this.hovered) return;
+        const before = this.hovered;
+        this.hovered = node;
+        this._paintBlock(before);
+        this._paintBlock(node);
+        this.renderer.domElement.style.cursor = node ? 'pointer' : '';
     }
 
     _onClick(event) {
-        if (this.pointerLocked) return;   // mousedown handles locked clicks
+        if (this.pointerLocked) return;   // mousedown handles these
         if (this.suppressClick) {
             this.suppressClick = false;
             return;
         }
 
-        const hit = this._pick(event);
-        if (hit) {
-            this._select(hit);
+        const node = this._nodeUnder(event);
+        if (node) {
+            this._select(node);
             return;
         }
 
-        // Touch has an on-screen fire button and no pointer lock, so a tap
-        // on empty space does nothing.
+        // Touch has its own fire button and no mouse to lock.
         if (this.lastPointerType === 'touch') return;
 
-        // Clicking empty space requests pointer lock AND fires a shot. Some
-        // browsers (notably Brave with strict shields) refuse pointer lock —
-        // firing on the same click ensures the user can still shoot.
+        // One click both fires and asks for the mouse: some browsers (Brave with strict
+        // shields) refuse the lock, and shooting has to work there too.
         this.shoot();
         this.lockPointer();
     }
 
-    _select(mesh) {
-        if (this.selected) {
-            this._setEmissive(this.selected, this.selected.userData.glow);
-            this.selected.rotation.y = 0;
-        }
-        this.selected = mesh;
-        this._setEmissive(mesh, 0.9);
-        const node = mesh.userData.node;
-        if (node) this.onSelect(node);
+    // ===== Picking and moving between blocks =====
+
+    _select(node) {
+        const before = this.selected;
+        this.selected = node;
+        this._paintBlock(before);
+        this._paintBlock(node);
+        this._frameBlock(node);
+        this._drawPickedArcs(node);
+        this.onSelect(node);
     }
 
-    _setEmissive(mesh, intensity) {
-        if (mesh.material && 'emissiveIntensity' in mesh.material) {
-            mesh.material.emissiveIntensity = intensity;
-        }
+    clearSelection() {
+        const before = this.selected;
+        this.selected = null;
+        this._paintBlock(before);
+        this._frameBlock(null);
+        this._drawPickedArcs(null);
+    }
+
+    _frameBlock(node) {
+        this.frame.visible = !!node;
+        this._dirty = true;
+        if (!node) return;
+        this.frame.position.copy(node.pos);
+        this.frame.rotation.y = -node.angle;
+        this.frame.scale.set(BLOCK_D + 0.16, node.height + 0.16, node.width + 0.16);
+    }
+
+    /** dir 1 is the next line of the program, -1 the one before. */
+    stepSelect(dir) {
+        const n = this.nodes.length;
+        if (!n) return;
+        const at = this.selected ? this.selected.index : (dir > 0 ? -1 : n);
+        this.goTo(this.nodes[(at + dir + n) % n]);
+    }
+
+    goTo(node) {
+        this._select(node);
+        this.flyTo(node);
+    }
+
+    /** Picks the first block of a source line (from 0). False if that line has none. */
+    selectLine(line) {
+        const node = this.nodes.find((n) => n.line === line);
+        if (!node) return false;
+        this.goTo(node);
+        return true;
     }
 
     resetView() {
         if (this.pointerLocked) document.exitPointerLock();
         this.flight = null;
+        this._goHome();
+        this._sendPosition();
+    }
+
+    _goHome() {
         this.camera.position.copy(this.homePos);
-        const look = this.homeLook.clone();
-        this.camera.lookAt(look);
+        this.camera.lookAt(this.homeLook);
         this.lookEuler.setFromQuaternion(this.camera.quaternion);
     }
 
-    // ===== Navigation =====
-
-    // Blocks you can click, in program order. Index into this for N / P.
-    selectIndex(i) {
-        const mesh = this.pickables[i];
-        if (!mesh) return;
-        this._select(mesh);
-        this.flyTo(mesh.userData.node);
+    /** How far back to stand to see something this wide. */
+    _distanceFor(width) {
+        const half = Math.tan((this.camera.fov / 2) * Math.PI / 180) * this.camera.aspect;
+        return Math.max(7, (width * 0.6) / half);
     }
 
-    stepSelect(dir) {
-        if (!this.pickables.length) return;
-        const cur = this.selected ? this.pickables.indexOf(this.selected) : -1;
-        const len = this.pickables.length;
-        this.selectIndex(cur < 0 ? (dir > 0 ? 0 : len - 1) : (cur + dir + len) % len);
-    }
-
-    // First block on a source line (0-based), e.g. from the editor gutter.
-    selectLine(line) {
-        const i = this.pickables.findIndex(m => m.userData.node && m.userData.node.line === line);
-        if (i >= 0) this.selectIndex(i);
-        return i >= 0;
-    }
-
-    // Glide to a spot just outside the column, looking at the block.
     flyTo(node) {
         if (!node || !node.pos) return;
-        const out = this._tmp.set(node.pos.x, 0, node.pos.z);
-        if (out.lengthSq() < 1e-4) out.set(1, 0, 1);
-        out.normalize();
-        const to = node.pos.clone().addScaledVector(out, FLY_OUT);
-        to.y += 2;
+        const back = this._distanceFor(node.width);
+        const to = new THREE.Vector3(
+            node.pos.x + Math.cos(node.angle) * back,
+            Math.max(EYE_HEIGHT, node.pos.y + 1.2),
+            node.pos.z + Math.sin(node.angle) * back
+        );
 
-        // Work out the end orientation by parking the camera there for a
-        // moment, then put it back and animate between the two.
-        const pos = this.camera.position.clone();
+        // Park the camera there for a moment to learn which way it ends up facing.
+        const from = this.camera.position.clone();
         const qFrom = this.camera.quaternion.clone();
         this.camera.position.copy(to);
         this.camera.lookAt(node.pos);
         const qTo = this.camera.quaternion.clone();
-        this.camera.position.copy(pos);
+        if (this.reducedMotion.matches) {
+            this.flight = null;
+            this.lookEuler.setFromQuaternion(qTo);
+            this._sendPosition();
+            return;
+        }
+        this.camera.position.copy(from);
         this.camera.quaternion.copy(qFrom);
-
-        this.flight = { from: pos, to, qFrom, qTo, t: 0 };
+        this.flight = { from, to, qFrom, qTo, t: 0 };
     }
 
     _flightStep(dt) {
@@ -568,334 +699,251 @@ class AssemblyViewer {
         if (f.t >= 1) {
             this.flight = null;
             this.lookEuler.setFromQuaternion(this.camera.quaternion);
-            if (this.multiplayerOnline && this.self) {
-                const p = this.camera.position;
-                this.self.position = { x: p.x, y: p.y, z: p.z };
-                this._send({ type: 'move', position: this.self.position });
-            }
+            this._sendPosition();
         }
     }
 
-    // ===== Load + layout =====
+    // ===== Building the program =====
 
     load(source) {
         this._clear();
-        this.flight = null;
-        const parser = new window.AssemblyParser();
-        let { nodes } = parser.parse(source);
+        let { nodes } = new window.AssemblyParser().parse(source);
         if (nodes.length > MAX_NODES) {
-            this.onNotice(`big file: showing the first ${MAX_NODES} of ${nodes.length} lines`, 3000);
+            this.onNotice(`This is a long file. The room shows the first ${MAX_NODES.toLocaleString('en-US')} of ${nodes.length.toLocaleString('en-US')} blocks.`, 4000);
             nodes = nodes.slice(0, MAX_NODES);
         }
         this.nodes = nodes;
 
         let y = 0;
-        let localIdx = 0;
-        let currentSection = null;
+        nodes.forEach((node, i) => {
+            if (node.kind === 'section' && i) y += SECTION_GAP;
+            node.scale = { section: 1.7, label: 1.25, directive: 0.8 }[node.kind] || 1;
+            const line = node.kind === 'section' ? node.name : node.raw.replace(/\s+/g, ' ');
+            node.text = line.length > MAX_CHARS ? line.slice(0, MAX_CHARS - 1) + '…' : line;
+            node.width = Math.max(1.6, (node.text.length + 1.6) * LETTER * node.scale);
+            node.height = BLOCK_H * node.scale;
+            node.angle = -i * TURN;     // so that the next line is up and to the right
+            node.pos = new THREE.Vector3(Math.cos(node.angle) * RADIUS, y, Math.sin(node.angle) * RADIUS);
+            y += STEP * Math.max(1, node.scale);
+        });
 
-        for (const node of nodes) {
-            if (node.kind === 'section') {
-                if (currentSection !== null) y += SEC_GAP;
-                currentSection = node.section;
-                node.pos = new THREE.Vector3(0, y, 0);
-                localIdx = 0;
-                y += ROW_GAP;
-                continue;
-            }
-            if (node.kind === 'directive') {
-                node.pos = new THREE.Vector3(0, y, 0);
-                y += ROW_GAP * 0.7;
-                localIdx++;
-                continue;
-            }
-            const angle = localIdx * TURN;
-            node.pos = new THREE.Vector3(
-                Math.cos(angle) * RADIUS,
-                y,
-                Math.sin(angle) * RADIUS
-            );
-            y += ROW_GAP;
-            localIdx++;
+        this._buildBlocks();
+        this._buildRings();
+        this._letterBlocks();
+        this._buildArcs();
+
+        // Stand in front of the first label, where a program starts to do things.
+        const anchor = nodes.find((n) => n.kind === 'label') || nodes.find((n) => n.kind === 'instruction') || nodes[0];
+        if (anchor) {
+            const angle = anchor.angle;
+            const back = RADIUS + Math.max(13, this._distanceFor(14));
+            this.homePos.set(Math.cos(angle) * back, anchor.pos.y + 4, Math.sin(angle) * back);
+            this.homeLook.set(0, anchor.pos.y + 2.6, 0);
         }
-
-        for (const node of nodes) this.meshes.push(this._buildMesh(node));
-
-        for (const node of nodes) {
-            if (node.kind !== 'instruction' || node.targetIndex == null) continue;
-            const t = nodes[node.targetIndex];
-            if (!t || !t.pos) continue;
-            this.edges.push(this._buildEdge(node.pos, t.pos));
-        }
-
-        // Drop the camera in near the first interesting node.
-        const firstLabel = nodes.find(n => n.kind === 'label' && n.pos);
-        const firstInsn  = nodes.find(n => n.kind === 'instruction' && n.pos);
-        const anchor = firstLabel || firstInsn || nodes.find(n => n.pos) || { pos: new THREE.Vector3() };
-
-        this.homePos.set(
-            anchor.pos.x + RADIUS + 6,
-            anchor.pos.y + 3,
-            anchor.pos.z + RADIUS + 6
-        );
-        this.homeLook.set(anchor.pos.x, anchor.pos.y + 1, anchor.pos.z);
-        this.camera.position.copy(this.homePos);
-        this.camera.lookAt(this.homeLook);
-        this.lookEuler.setFromQuaternion(this.camera.quaternion);
-
-        // Sync position to server after a reload.
-        if (this.multiplayerOnline && this.self) {
-            const p = this.camera.position;
-            this.self.position = { x: p.x, y: p.y, z: p.z };
-            this._send({ type: 'move', position: this.self.position });
-        }
-
+        this._goHome();
+        this._sendPosition();
         this._emitStats();
     }
 
-    _buildMesh(node) {
-        const color = PALETTE[node.kind === 'instruction' ? node.category : node.kind] || PALETTE.other;
-        let mesh;
-        switch (node.kind) {
-            case 'section': {
-                const mat = new THREE.MeshBasicMaterial({
-                    color: THEMES[this.theme].ring,
-                    side: THREE.DoubleSide,
-                    transparent: true,
-                    opacity: 0.35
-                });
-                mesh = new THREE.Mesh(this.geo.section, mat);
-                mesh.userData.ring = true;
-                mesh.position.copy(node.pos);
-                this.scene.add(mesh);
-                this._attachLabel(mesh, `[ ${node.section} ]`, 'label', 0.9, 2.5, true);
-                return mesh;
-            }
-            case 'directive': {
-                mesh = new THREE.Mesh(this.geo.directive, new THREE.MeshBasicMaterial({ color: PALETTE.directive }));
-                mesh.position.copy(node.pos);
-                this.scene.add(mesh);
-                return mesh;
-            }
-            case 'label': {
-                const mat = new THREE.MeshStandardMaterial({
-                    color: PALETTE.label,
-                    emissive: PALETTE.label,
-                    emissiveIntensity: 0.35,
-                    roughness: 0.6
-                });
-                mesh = new THREE.Mesh(this.geo.label, mat);
-                mesh.userData.glow = 0.35;
-                this._attachLabel(mesh, node.name + ':', 'label', 0.8, 1.4);
-                break;
-            }
-            case 'data': {
-                const mat = new THREE.MeshStandardMaterial({
-                    color: PALETTE.data,
-                    emissive: PALETTE.data,
-                    emissiveIntensity: 0.1,
-                    roughness: 0.7
-                });
-                mesh = new THREE.Mesh(this.geo.data, mat);
-                mesh.userData.glow = 0.1;
-                this._attachLabel(mesh, node.name, 'data', 0.72, 1.0);
-                break;
-            }
-            case 'instruction':
-            default: {
-                const mat = new THREE.MeshStandardMaterial({
-                    color,
-                    emissive: color,
-                    emissiveIntensity: 0.18,
-                    roughness: 0.5,
-                    metalness: 0.05
-                });
-                mesh = new THREE.Mesh(this.geo.insn, mat);
-                mesh.userData.glow = 0.18;
-                this._attachLabel(mesh, node.raw, 'text', 0.72, 1.0);
-                break;
-            }
-        }
-        mesh.position.copy(node.pos);
-        mesh.userData.node = node;
+    _buildBlocks() {
+        if (!this.nodes.length) return;
+        const mesh = new THREE.InstancedMesh(this.geo.box, this.blockMat, this.nodes.length);
+        mesh.frustumCulled = false;     // its bounds would be those of a single box
+        const matrix = new THREE.Matrix4();
+        const turn = new THREE.Quaternion();
+        const up = new THREE.Vector3(0, 1, 0);
+        const size = new THREE.Vector3();
+        this.nodes.forEach((node, i) => {
+            turn.setFromAxisAngle(up, -node.angle);
+            size.set(BLOCK_D, node.height, node.width);
+            mesh.setMatrixAt(i, matrix.compose(node.pos, turn, size));
+        });
+        this.blocks = mesh;
+        this._paintBlocks();
         this.scene.add(mesh);
-        this.pickables.push(mesh);
+    }
+
+    _paintBlocks() {
+        for (const node of this.nodes) this._paintBlock(node);
+    }
+
+    _paintBlock(node) {
+        if (!node || !this.blocks) return;
+        const color = new THREE.Color();
+        if (node.kind === 'section') color.setHex(THEMES[this.theme].section);
+        else color.set(COLORS[colorKey(node)] || COLORS.other);
+        if (node === this.hovered && node !== this.selected) color.lerp(new THREE.Color(0xffffff), 0.45);
+        this.blocks.setColorAt(node.index, color);
+        this.blocks.instanceColor.needsUpdate = true;
+        this._dirty = true;
+    }
+
+    /** A thin ring around the staircase where each section starts. */
+    _buildRings() {
+        const parts = [];
+        for (const node of this.nodes) {
+            if (node.kind !== 'section') continue;
+            const ring = new THREE.CylinderGeometry(RADIUS + 1.4, RADIUS + 1.4, 0.16, 72, 1, true);
+            ring.translate(0, node.pos.y - node.height / 2 - 0.2, 0);
+            parts.push(ring);
+        }
+        this.rings = this._merge(parts, this.ringMat);
+    }
+
+    /**
+     * A jump leaves the right end of its block, swings through the middle of the staircase
+     * where it covers no lettering, and points at the left end of the label.
+     */
+    _arcParts(node, thickness) {
+        const target = this.nodes[node.targetIndex];
+        if (!target) return [];
+        const end = (n, side) => {
+            const reach = side * (n.width / 2 + 0.1);
+            const x = n.pos.x + Math.sin(n.angle) * reach;
+            const z = n.pos.z - Math.cos(n.angle) * reach;
+            return { angle: Math.atan2(z, x), radius: Math.hypot(x, z), y: n.pos.y };
+        };
+        const a = end(node, 1);
+        const b = end(target, -1);
+        let sweep = b.angle - a.angle;
+        sweep -= Math.round(sweep / (2 * Math.PI)) * 2 * Math.PI;
+        const swing = Math.min(8, 2.5 + Math.abs(b.y - a.y) * 0.16);
+
+        const points = [];
+        const steps = 28;
+        for (let i = 0; i <= steps; i++) {
+            const t = i / steps;
+            const angle = a.angle + sweep * t;
+            const radius = a.radius + (b.radius - a.radius) * t - swing * Math.sin(Math.PI * t);
+            points.push(new THREE.Vector3(Math.cos(angle) * radius, a.y + (b.y - a.y) * t, Math.sin(angle) * radius));
+        }
+        const line = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), steps * 2, thickness, 5, false);
+
+        const headLength = 0.45 + thickness * 3;
+        const head = new THREE.ConeGeometry(thickness * 3.4, headLength, 8);
+        const tip = points[steps];
+        const dir = tip.clone().sub(points[steps - 1]).normalize();
+        head.translate(0, -headLength / 2, 0);
+        head.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir)));
+        head.translate(tip.x, tip.y, tip.z);
+        return [line, head];
+    }
+
+    _buildArcs() {
+        const jumps = this.nodes.filter((n) => n.targetIndex != null);
+        this.arcs = this._merge(jumps.flatMap((n) => this._arcParts(n, 0.045)), this.arcMat);
+    }
+
+    /** The picked block's own jump, or every jump that comes to it. */
+    _drawPickedArcs(node) {
+        this._drop('pickedArcs');
+        if (!node) return;
+        const jumps = this.nodes.filter((n) => n.targetIndex != null && (n === node || n.targetIndex === node.index));
+        this.pickedArcs = this._merge(jumps.flatMap((n) => this._arcParts(n, 0.1)), this.pickedMat);
+    }
+
+    /** Joins shapes into one mesh of plain triangles and adds it to the room. */
+    _merge(parts, material) {
+        if (!parts.length) return null;
+        let vertices = 0;
+        let corners = 0;
+        for (const p of parts) {
+            vertices += p.attributes.position.count;
+            corners += p.index.count;
+        }
+        const position = new Float32Array(vertices * 3);
+        const index = new Uint32Array(corners);
+        let v = 0;
+        let c = 0;
+        for (const p of parts) {
+            position.set(p.attributes.position.array, v * 3);
+            for (const i of p.index.array) index[c++] = i + v;
+            v += p.attributes.position.count;
+            p.dispose();
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(position, 3));
+        geo.setIndex(new THREE.BufferAttribute(index, 1));
+        const mesh = new THREE.Mesh(geo, material);
+        this.scene.add(mesh);
+        this._dirty = true;
         return mesh;
     }
 
-    // role is 'label', 'text' or 'data' — the theme picks the actual color.
-    _attachLabel(parent, text, role, scale, yOffset, alwaysShow) {
-        const canvas = document.createElement('canvas');
-        canvas.width = 512;
-        canvas.height = 96;
-
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.minFilter = THREE.LinearFilter;
-        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-            map: tex,
-            transparent: true,
-            depthWrite: false
-        }));
-        sprite.userData.chip = { canvas, text, role };
-        this._paintChip(sprite);
-        sprite.scale.set(5.2 * scale, 1.0 * scale, 1);
-        sprite.position.set(0, yOffset, 0);
-        sprite.renderOrder = 2;
-        parent.add(sprite);
-        if (!alwaysShow) this.labels.push(sprite);
-    }
-
-    _paintChip(sprite) {
-        const { canvas, text, role } = sprite.userData.chip;
-        const t = THEMES[this.theme];
-        const ctx = canvas.getContext('2d');
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-        const pad = 8;
-        const shown = text.length > 28 ? text.slice(0, 26) + '…' : text;
-        ctx.font = '36px "JetBrains Mono", "Fira Code", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const metrics = ctx.measureText(shown);
-        const boxW = Math.min(canvas.width - 4, metrics.width + pad * 2);
-        const boxH = canvas.height - 16;
-        const boxX = (canvas.width - boxW) / 2;
-        const boxY = (canvas.height - boxH) / 2;
-        ctx.fillStyle = t.chip;
-        this._roundRect(ctx, boxX, boxY, boxW, boxH, 8);
-        ctx.fill();
-        ctx.strokeStyle = t.chipLine;
-        ctx.lineWidth = 1;
-        this._roundRect(ctx, boxX + 0.5, boxY + 0.5, boxW - 1, boxH - 1, 8);
-        ctx.stroke();
-
-        ctx.fillStyle = t.text[role] || t.text.text;
-        ctx.fillText(shown, canvas.width / 2, canvas.height / 2 + 2);
-        sprite.material.map.needsUpdate = true;
-    }
-
-    _roundRect(ctx, x, y, w, h, r) {
-        ctx.beginPath();
-        ctx.moveTo(x + r, y);
-        ctx.arcTo(x + w, y, x + w, y + h, r);
-        ctx.arcTo(x + w, y + h, x, y + h, r);
-        ctx.arcTo(x, y + h, x, y, r);
-        ctx.arcTo(x, y, x + w, y, r);
-        ctx.closePath();
-    }
-
-    _buildEdge(start, end) {
-        const mid = new THREE.Vector3(
-            (start.x + end.x) / 2,
-            Math.max(start.y, end.y) + Math.abs(end.y - start.y) * 0.25 + 3,
-            (start.z + end.z) / 2 + 6
-        );
-        const curve = new THREE.QuadraticBezierCurve3(start.clone(), mid, end.clone());
-        const points = curve.getPoints(40);
-        const geo = new THREE.BufferGeometry().setFromPoints(points);
-        const mat = new THREE.LineBasicMaterial({
-            color: PALETTE.jump,
-            transparent: true,
-            opacity: 0.4
-        });
-        const line = new THREE.Line(geo, mat);
-        this.scene.add(line);
-        return line;
+    _drop(name) {
+        const mesh = this[name];
+        if (!mesh) return;
+        this.scene.remove(mesh);
+        if (mesh.isInstancedMesh) mesh.dispose();
+        else mesh.geometry.dispose();
+        this[name] = null;
+        this._dirty = true;
     }
 
     _clear() {
-        // Geometry is shared (this.geo), so only materials and label
-        // textures belong to a single node.
-        for (const m of this.meshes) {
-            if (!m) continue;
-            for (const child of m.children) {
-                if (child.material && child.material.map) child.material.map.dispose();
-                if (child.material) child.material.dispose();
-            }
-            if (m.material) m.material.dispose();
-            this.scene.remove(m);
-        }
-        for (const e of this.edges) {
-            if (e.geometry) e.geometry.dispose();
-            if (e.material) e.material.dispose();
-            this.scene.remove(e);
-        }
-        this.meshes = [];
-        this.pickables = [];
-        this.labels = [];
-        this.edges = [];
+        for (const name of ['blocks', 'letters', 'rings', 'arcs', 'pickedArcs']) this._drop(name);
+        this.flight = null;
         this.selected = null;
         this.hovered = null;
+        this.frame.visible = false;
+        this.nodes = [];
     }
 
     _emitStats() {
         const counts = { instruction: 0, label: 0, section: 0, data: 0, directive: 0, unresolved: 0 };
         for (const n of this.nodes) {
-            counts[n.kind] = (counts[n.kind] || 0) + 1;
+            counts[n.kind]++;
             if (n.unresolved) counts.unresolved++;
         }
         this.onStats(counts);
     }
 
-    // ===== Combat =====
+    // ===== Shooting =====
 
     shoot() {
         if (this.isDead) return;
         const now = performance.now();
         if (now - this.lastShotAt < SHOT_COOLDOWN_MS) return;
-        if (this.ammo <= 0) return;
+        if (this.ammo <= 0) {
+            this.onNotice('Out of ammo. Press R or Reload.', 1500);
+            return;
+        }
         this.lastShotAt = now;
         this.ammo--;
         this.onAmmo(this.ammo, MAX_AMMO);
 
-        // Direction is whatever the camera is currently looking at.
         const dir = new THREE.Vector3();
         this.camera.getWorldDirection(dir);
-        // Spawn a bit in front so you don't see the origin point inside the camera.
         const origin = this.camera.position.clone().addScaledVector(dir, 0.6);
-
         this._spawnProjectile(origin, dir, true);
-        this._muzzleFlash();
+        this._addEffect(this.geo.flash, 0xffd68a, origin, null, 6);
 
-        if (this.multiplayerOnline && this.self) {
-            this._send({
-                type: 'shot',
-                origin: { x: origin.x, y: origin.y, z: origin.z },
-                direction: { x: dir.x, y: dir.y, z: dir.z }
-            });
-        }
+        this._send({
+            type: 'shot',
+            origin: { x: origin.x, y: origin.y, z: origin.z },
+            direction: { x: dir.x, y: dir.y, z: dir.z }
+        });
     }
 
     reload() {
-        if (this.isDead) return;
-        if (this.ammo >= MAX_AMMO) return;
+        if (this.isDead || this.ammo >= MAX_AMMO) return;
         this.ammo = MAX_AMMO;
         this.onAmmo(this.ammo, MAX_AMMO);
-        this.onNotice('reloaded', 800);
+        this.onNotice('Reloaded', 800);
     }
 
     _spawnProjectile(origin, direction, isMine) {
-        const mat = new THREE.MeshBasicMaterial({
-            color: isMine ? 0xd4a050 : 0xd16969
-        });
-        const mesh = new THREE.Mesh(this.geo.bullet, mat);
+        const color = isMine ? MY_SHOT : THEIR_SHOT;
+        const mesh = new THREE.Mesh(this.geo.bullet, new THREE.MeshBasicMaterial({ color }));
         mesh.position.copy(origin);
 
-        const trailMat = new THREE.MeshBasicMaterial({
-            color: isMine ? 0xd4a050 : 0xd16969,
-            transparent: true,
-            opacity: 0.35
-        });
-        const trail = new THREE.Mesh(this.geo.trail, trailMat);
+        const trail = new THREE.Mesh(this.geo.trail, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35 }));
         trail.rotation.x = Math.PI / 2;
         trail.position.z = 0.4;
         mesh.add(trail);
         mesh.lookAt(origin.clone().add(direction));
 
-        mesh.userData = {
-            dir: direction.clone().normalize(),
-            life: PROJECTILE_LIFE,
-            mine: !!isMine
-        };
+        mesh.userData = { dir: direction.clone().normalize(), life: PROJECTILE_LIFE, mine: !!isMine };
 
         while (this.projectiles.length >= MAX_PROJECTILES) this._killProjectile(0);
         this.scene.add(mesh);
@@ -904,43 +952,34 @@ class AssemblyViewer {
 
     _killProjectile(i) {
         const p = this.projectiles[i];
-        // geometry is shared; the trail child has its own material
         p.material.dispose();
         for (const child of p.children) child.material.dispose();
         this.scene.remove(p);
         this.projectiles.splice(i, 1);
+        this._dirty = true;
     }
 
-    // Speeds and lifetimes are tuned in 60 fps frames; "step" keeps them
-    // the same on 120 Hz screens and when a frame runs long.
+    // Speeds and lifetimes are in 60 fps frames; "step" keeps them the same on
+    // 120 Hz screens and when a frame runs long.
     _updateProjectiles(step) {
         for (let i = this.projectiles.length - 1; i >= 0; i--) {
             const p = this.projectiles[i];
             p.position.addScaledVector(p.userData.dir, PROJECTILE_SPEED * step);
             p.userData.life -= step;
 
-            // Orient trail to direction of travel
-            p.lookAt(this._tmp.copy(p.position).add(p.userData.dir));
-
             let consumed = false;
-
-            // Only our own shots can score hits — the server is authoritative
-            // for damage so remote projectiles are visual only.
             if (p.userData.mine) {
+                // The server decides about damage; this only reports the hit.
                 for (const [id, entry] of this.remote) {
-                    if (p.position.distanceTo(entry.group.position) < HIT_RADIUS) {
-                        this._hitBurst(entry.group.position, 0xd4a050);
-                        if (this.multiplayerOnline) {
-                            this._send({ type: 'hit', target: id });
-                        }
-                        consumed = true;
-                        break;
-                    }
+                    if (p.position.distanceTo(entry.group.position) >= HIT_RADIUS) continue;
+                    this._hitBurst(entry.group.position, MY_SHOT);
+                    this._send({ type: 'hit', target: id });
+                    consumed = true;
+                    break;
                 }
             } else if (!this.isDead && p.position.distanceTo(this.camera.position) < HIT_RADIUS) {
-                // Visual hit burst for incoming shots — damage comes from the
-                // server's broadcast 'hit' event so we don't double-count.
-                this._hitBurst(this.camera.position, 0xd16969);
+                // Only for show: the damage comes with the server's 'hit' message.
+                this._hitBurst(this.camera.position, THEIR_SHOT);
                 consumed = true;
             }
 
@@ -948,71 +987,33 @@ class AssemblyViewer {
         }
     }
 
-    _muzzleFlash() {
-        const flashMat = new THREE.MeshBasicMaterial({
-            color: 0xffd68a,
-            transparent: true,
-            opacity: 0.9
-        });
-        const flash = new THREE.Mesh(this.geo.flash, flashMat);
-
-        const dir = new THREE.Vector3();
-        this.camera.getWorldDirection(dir);
-        flash.position.copy(this.camera.position).addScaledVector(dir, 0.8);
-        this.scene.add(flash);
-
-        let frames = 6;
-        const tick = () => {
-            frames--;
-            flash.material.opacity *= 0.6;
-            if (frames > 0) {
-                requestAnimationFrame(tick);
-            } else {
-                flash.material.dispose();
-                this.scene.remove(flash);
-            }
-        };
-        tick();
+    _hitBurst(position, color) {
+        const spread = () => Math.random() - 0.5;
+        for (let i = 0; i < 10; i++) {
+            const drift = new THREE.Vector3(spread(), spread(), spread()).normalize().multiplyScalar(0.15 + Math.random() * 0.2);
+            this._addEffect(this.geo.spark, color, position, drift, 25);
+        }
     }
 
-    _hitBurst(position, colorHex) {
-        const count = 10;
-        const particles = [];
-        for (let i = 0; i < count; i++) {
-            const m = new THREE.MeshBasicMaterial({
-                color: colorHex,
-                transparent: true,
-                opacity: 0.9
-            });
-            const mesh = new THREE.Mesh(this.geo.spark, m);
-            mesh.position.copy(position);
-            mesh.userData.dir = new THREE.Vector3(
-                (Math.random() - 0.5) * 2,
-                (Math.random() - 0.5) * 2,
-                (Math.random() - 0.5) * 2
-            ).normalize().multiplyScalar(0.15 + Math.random() * 0.2);
-            mesh.userData.life = 25;
-            this.scene.add(mesh);
-            particles.push(mesh);
-        }
+    /** A small shape that fades out over a number of frames. */
+    _addEffect(geometry, color, position, drift, frames) {
+        const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, transparent: true }));
+        mesh.position.copy(position);
+        this.scene.add(mesh);
+        this.effects.push({ mesh, drift, life: frames, frames });
+    }
 
-        const step = () => {
-            let alive = 0;
-            for (const p of particles) {
-                if (p.userData.life <= 0) continue;
-                p.position.add(p.userData.dir);
-                p.userData.life--;
-                p.material.opacity = Math.max(0, p.userData.life / 25);
-                if (p.userData.life <= 0) {
-                    p.material.dispose();
-                    this.scene.remove(p);
-                } else {
-                    alive++;
-                }
-            }
-            if (alive > 0) requestAnimationFrame(step);
-        };
-        step();
+    _updateEffects(step) {
+        this.effects = this.effects.filter((fx) => {
+            fx.life -= step;
+            if (fx.drift) fx.mesh.position.addScaledVector(fx.drift, step);
+            fx.mesh.material.opacity = Math.max(0, fx.life / fx.frames);
+            if (fx.life > 0) return true;
+            fx.mesh.material.dispose();
+            this.scene.remove(fx.mesh);
+            this._dirty = true;
+            return false;
+        });
     }
 
     takeDamage(amount) {
@@ -1023,28 +1024,20 @@ class AssemblyViewer {
         if (this.health <= 0) this._die();
     }
 
-    heal(amount) {
-        if (this.isDead) return;
-        this.health = Math.min(MAX_HEALTH, this.health + amount);
-        this.onHealth(this.health, MAX_HEALTH);
-    }
-
     _damageFlash() {
-        let el = document.getElementById('damageOverlay');
+        const el = document.getElementById('damageOverlay');
         if (!el) return;
-        el.style.opacity = '1';
-        // Fade out via CSS transition
-        requestAnimationFrame(() => { el.style.opacity = '0'; });
+        el.classList.remove('now');
+        void el.offsetWidth;            // restarts the animation
+        el.classList.add('now');
     }
 
     _die() {
-        if (this.isDead) return;
         this.isDead = true;
-        this.onHealth(0, MAX_HEALTH);
-        this.onNotice('you died — respawn in 5s', RESPAWN_MS);
+        this.flight = null;
+        this.onNotice(`You are out. Back in ${RESPAWN_MS / 1000} seconds.`, RESPAWN_MS);
         if (this.pointerLocked) document.exitPointerLock();
-
-        if (this.respawnTimer) clearTimeout(this.respawnTimer);
+        clearTimeout(this.respawnTimer);
         this.respawnTimer = setTimeout(() => this._respawn(), RESPAWN_MS);
     }
 
@@ -1055,48 +1048,36 @@ class AssemblyViewer {
         this.onHealth(this.health, MAX_HEALTH);
         this.onAmmo(this.ammo, MAX_AMMO);
 
-        // Nudge to a fresh spawn point near home.
-        const jitter = (n) => (Math.random() - 0.5) * n;
-        this.camera.position.set(
-            this.homePos.x + jitter(6),
-            this.homePos.y,
-            this.homePos.z + jitter(6)
-        );
+        this._goHome();
+        this.camera.position.x += (Math.random() - 0.5) * 6;
+        this.camera.position.z += (Math.random() - 0.5) * 6;
         this.camera.lookAt(this.homeLook);
-        this.lookEuler.setFromQuaternion(this.camera.quaternion);
-
-        if (this.multiplayerOnline && this.self) {
-            const p = this.camera.position;
-            this.self.position = { x: p.x, y: p.y, z: p.z };
-            this._send({ type: 'move', position: this.self.position });
-        }
-
-        this.onNotice('respawned', 800);
+        this._sendPosition();
+        this.onNotice('You are back in', 1000);
     }
 
     // ===== Multiplayer =====
 
+    _setStatus(status) {
+        this.status = status;
+        this.onStatus(status);
+    }
+
     _initMultiplayer() {
-        // Always seed a local self so the roster has an entry even when there's
-        // no server. This makes the player list show "(you)" instead of an
-        // empty "single-player" placeholder.
-        this._seedLocalSelf();
-
-        const url = this._multiplayerUrl();
-        if (!url) {
-            this.onStatus('single-player');
-            this.onRoster(this._rosterSnapshot());
-            return;
-        }
-
+        // The player list always has you in it, with or without a server.
+        this.self = {
+            id: 'local',
+            name: 'guest',
+            color: AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)],
+            position: { x: 0, y: 0, z: 0 }
+        };
         this._reconnectAttempts = 0;
-        this._connectSocket(url);
+        this._connectSocket(this._multiplayerUrl());
     }
 
     _multiplayerUrl() {
-        // The deployed Cloudflare Durable Object worker URL — used for any
-        // host that isn't local. The local dev server uses /ws on the same
-        // origin instead.
+        // The deployed Cloudflare Durable Object worker, for any host that isn't
+        // local. The local dev server has /ws on its own origin instead.
         const REMOTE = 'wss://j4den-multiplayer.jadenb9944.workers.dev/ws';
 
         const host = location.hostname;
@@ -1115,8 +1096,8 @@ class AssemblyViewer {
         let ws;
         try {
             ws = new WebSocket(url);
-        } catch (err) {
-            this.onStatus('single-player');
+        } catch (_) {
+            this._setStatus('single-player');
             this.onRoster(this._rosterSnapshot());
             return;
         }
@@ -1126,26 +1107,22 @@ class AssemblyViewer {
             this.multiplayerOnline = true;
             this.everOnline = true;
             this._reconnectAttempts = 0;
-            this.onStatus('online');
+            this._setStatus('online');
         });
 
-        ws.addEventListener('error', () => {
-            // Stay quiet — error always fires before close on a bad connection.
-            this.multiplayerOnline = false;
-        });
+        // An error is always followed by close, which does the rest.
+        ws.addEventListener('error', () => { this.multiplayerOnline = false; });
 
         ws.addEventListener('close', () => {
             this.multiplayerOnline = false;
-            // Other players' avatars would otherwise freeze in place as ghosts.
+            // Other players would otherwise freeze in place as ghosts.
             for (const id of [...this.remote.keys()]) this._removeRemote(id);
 
-            // Never reached the server (static hosting, room full, offline):
-            // that's just single-player, not an error.
+            // Never having reached the server (room full, no connection) is just playing alone.
             const retrying = this._reconnectAttempts < 3;
-            this.onStatus(!this.everOnline ? 'single-player' : retrying ? 'reconnecting…' : 'disconnected');
+            this._setStatus(!this.everOnline ? 'single-player' : retrying ? 'reconnecting' : 'disconnected');
             this.onRoster(this._rosterSnapshot());
 
-            // Try a couple of reconnects before giving up.
             if (retrying) {
                 this._reconnectAttempts++;
                 setTimeout(() => this._connectSocket(url), 1500 * this._reconnectAttempts);
@@ -1164,12 +1141,10 @@ class AssemblyViewer {
         if (!msg || typeof msg.type !== 'string') return;
         switch (msg.type) {
             case 'self': {
-                // Keep the camera where the viewer already framed it — push
-                // our real position to the server instead of teleporting.
+                // The camera stays where the page framed it: the server gets our
+                // position instead of the other way round.
                 this.self = msg.user;
-                const p = this.camera.position;
-                this.self.position = { x: p.x, y: p.y, z: p.z };
-                this._send({ type: 'move', position: this.self.position });
+                this._sendPosition();
                 this.onRoster(this._rosterSnapshot());
                 break;
             }
@@ -1209,20 +1184,22 @@ class AssemblyViewer {
                 const entry = this.remote.get(msg.id);
                 if (!entry || !msg.position) return;
                 entry.data.position = msg.position;
-                entry.group.position.set(msg.position.x, msg.position.y, msg.position.z);
+                entry.target.set(msg.position.x, msg.position.y, msg.position.z);
                 break;
             }
             case 'shot': {
                 if (!msg.origin || !msg.direction) return;
-                const origin = new THREE.Vector3(msg.origin.x, msg.origin.y, msg.origin.z);
-                const dir = new THREE.Vector3(msg.direction.x, msg.direction.y, msg.direction.z);
-                this._spawnProjectile(origin, dir, false);
+                this._spawnProjectile(
+                    new THREE.Vector3(msg.origin.x, msg.origin.y, msg.origin.z),
+                    new THREE.Vector3(msg.direction.x, msg.direction.y, msg.direction.z),
+                    false
+                );
                 break;
             }
             case 'hit': {
                 if (this.self && msg.target === this.self.id) {
+                    this.onNotice(`${msg.shooterName} hit you`, 1500);
                     this.takeDamage(DAMAGE_PER_HIT);
-                    this.onNotice(`hit by ${msg.shooterName}`, 1500);
                 } else {
                     this.onNotice(`${msg.shooterName} hit ${msg.targetName}`, 1500);
                 }
@@ -1238,140 +1215,102 @@ class AssemblyViewer {
     }
 
     _send(msg) {
-        if (!this.socket || this.socket.readyState !== 1) return;
-        try { this.socket.send(JSON.stringify(msg)); } catch (_) {}
+        if (!this.multiplayerOnline || !this.socket || this.socket.readyState !== 1) return;
+        try { this.socket.send(JSON.stringify(msg)); } catch (_) { /* closing; the close event follows */ }
     }
 
+    _sendPosition() {
+        if (!this.self) return;
+        const { x, y, z } = this.camera.position;
+        this.self.position = { x, y, z };
+        this._send({ type: 'move', position: this.self.position });
+    }
+
+    // A pawn: r128 has no capsule shape, so it is a cylinder with two caps.
     _addRemote(user) {
         if (this.self && user.id === this.self.id) return;
         if (this.remote.has(user.id)) this._removeRemote(user.id);
 
+        const material = new THREE.MeshLambertMaterial({ color: AssemblyViewer.safeColor(user.color) });
         const group = new THREE.Group();
-        const color = new THREE.Color(user.color || '#d4a050');
-
-        const bodyMat = new THREE.MeshStandardMaterial({
-            color,
-            roughness: 0.5,
-            metalness: 0.05,
-            emissive: color.clone().multiplyScalar(0.2)
-        });
-
-        // Body: a cylinder torso with spherical caps so it reads clearly.
-        // (Three.js r128 doesn't have CapsuleGeometry, so we compose one.)
-        const torsoGeo = new THREE.CylinderGeometry(0.45, 0.45, 1.4, 12);
-        const torso = new THREE.Mesh(torsoGeo, bodyMat);
-        torso.position.y = 0.2;
-        group.add(torso);
-
-        const capGeo = new THREE.SphereGeometry(0.45, 12, 10);
-        const topCap = new THREE.Mesh(capGeo, bodyMat);
-        topCap.position.y = 0.9;
-        group.add(topCap);
-        const bottomCap = new THREE.Mesh(capGeo, bodyMat);
-        bottomCap.position.y = -0.5;
-        group.add(bottomCap);
-
-        // Head: small sphere on top.
-        const headGeo = new THREE.SphereGeometry(0.32, 12, 12);
-        const headMat = new THREE.MeshStandardMaterial({
-            color: color.clone().multiplyScalar(1.15),
-            roughness: 0.5,
-            emissive: color.clone().multiplyScalar(0.25)
-        });
-        const head = new THREE.Mesh(headGeo, headMat);
-        head.position.y = 1.35;
-        group.add(head);
-
-        // Direction indicator — a thin prism pointing forward.
-        const frontGeo = new THREE.BoxGeometry(0.2, 0.2, 0.5);
-        const front = new THREE.Mesh(frontGeo, bodyMat);
-        front.position.set(0, 1.35, 0.4);
-        group.add(front);
-
-        // Soft halo so the avatar stays visible against the dark scene.
-        const glowGeo = new THREE.SphereGeometry(1.4, 16, 16);
-        const glowMat = new THREE.MeshBasicMaterial({
-            color,
-            transparent: true,
-            opacity: 0.12,
-            side: THREE.BackSide
-        });
-        group.add(new THREE.Mesh(glowGeo, glowMat));
+        const add = (geometry, y, z = 0) => {
+            const part = new THREE.Mesh(geometry, material);
+            part.position.set(0, y, z);
+            group.add(part);
+        };
+        add(new THREE.CylinderGeometry(0.3, 0.5, 1.5, 16), -0.1);
+        add(new THREE.SphereGeometry(0.42, 16, 12), 0.95);
+        add(new THREE.CylinderGeometry(0.62, 0.68, 0.24, 16), -0.95);
+        add(new THREE.BoxGeometry(0.14, 0.14, 0.8), 0.3, 0.6);      // points the way they walk
 
         const p = user.position || { x: 0, y: 4, z: 0 };
         group.position.set(p.x, p.y, p.z);
         this.scene.add(group);
 
-        const entry = { data: user, group, label: null };
+        const entry = { data: user, group, material, label: null, target: group.position.clone() };
         this._relabelAvatar(entry);
         this.remote.set(user.id, entry);
+        this._dirty = true;
     }
 
     _relabelAvatar(entry) {
-        // Remove existing label sprite so we don't leak.
         if (entry.label) {
-            if (entry.label.material && entry.label.material.map) entry.label.material.map.dispose();
-            if (entry.label.material) entry.label.material.dispose();
+            entry.label.material.map.dispose();
+            entry.label.material.dispose();
             entry.group.remove(entry.label);
-            entry.label = null;
         }
+        const color = AssemblyViewer.safeColor(entry.data.color);
+        entry.material.color.set(color);
 
+        const font = '600 52px "Atkinson", "Segoe UI", sans-serif';
         const canvas = document.createElement('canvas');
-        canvas.width = 384;
-        canvas.height = 96;
         const ctx = canvas.getContext('2d');
-
-        const text = entry.data.name || 'anon';
-        const color = entry.data.color || '#d4a050';
-        const t = THEMES[this.theme];
-        ctx.font = '40px "JetBrains Mono", "Fira Code", monospace';
+        const text = entry.data.name || 'guest';
+        ctx.font = font;
+        canvas.width = Math.ceil(ctx.measureText(text).width) + 40;
+        canvas.height = 76;
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.font = font;                // resizing a canvas resets it
+        ctx.fillStyle = '#17231d';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
+        ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 3);
 
-        const metrics = ctx.measureText(text);
-        const boxW = Math.min(canvas.width - 4, metrics.width + 18);
-        const boxH = 60;
-        const boxX = (canvas.width - boxW) / 2;
-        const boxY = (canvas.height - boxH) / 2;
-
-        ctx.fillStyle = t.tag;
-        this._roundRect(ctx, boxX, boxY, boxW, boxH, 8);
-        ctx.fill();
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 2;
-        this._roundRect(ctx, boxX + 1, boxY + 1, boxW - 2, boxH - 2, 8);
-        ctx.stroke();
-
-        // The player color is bright by design, so on a light tag the name is dark.
-        ctx.fillStyle = this.theme === 'light' ? t.text.text : color;
-        ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
-
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.minFilter = THREE.LinearFilter;
-        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-            map: tex,
-            transparent: true,
-            depthWrite: false
-        }));
-        sprite.scale.set(3.5, 0.88, 1);
-        sprite.position.set(0, 2.2, 0);
-        sprite.renderOrder = 3;
+        const map = new THREE.CanvasTexture(canvas);
+        map.minFilter = THREE.LinearFilter;
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map }));
+        sprite.scale.set(canvas.width / 100, canvas.height / 100, 1);
+        sprite.position.set(0, 2, 0);
         entry.group.add(sprite);
         entry.label = sprite;
+        this._dirty = true;
     }
 
     _removeRemote(id) {
         const entry = this.remote.get(id);
         if (!entry) return;
+        entry.label.material.map.dispose();
         entry.group.traverse((obj) => {
-            if (obj.geometry) obj.geometry.dispose();
-            if (obj.material) {
-                if (obj.material.map) obj.material.map.dispose();
-                obj.material.dispose();
-            }
+            if (obj.isMesh) obj.geometry.dispose();     // sprites share theirs
+            if (obj.material) obj.material.dispose();
         });
         this.scene.remove(entry.group);
         this.remote.delete(id);
+        this._dirty = true;
+    }
+
+    // Positions arrive about 16 times a second; glide between them.
+    _updateRemotes(dt) {
+        const k = 1 - Math.exp(-14 * dt);
+        for (const [, { group, target }] of this.remote) {
+            const dx = target.x - group.position.x;
+            const dz = target.z - group.position.z;
+            if (group.position.distanceToSquared(target) < 1e-5) continue;
+            if (Math.hypot(dx, dz) > 0.2) group.rotation.y = Math.atan2(dx, dz);
+            group.position.lerp(target, k);
+            this._dirty = true;
+        }
     }
 
     _rosterSnapshot() {
@@ -1381,38 +1320,19 @@ class AssemblyViewer {
         return list;
     }
 
-    _seedLocalSelf() {
-        if (this.self) return;
-        const palette = AVATAR_COLORS;
-        this.self = {
-            id: 'local',
-            name: 'guest',
-            color: palette[Math.floor(Math.random() * palette.length)],
-            position: { x: 0, y: 0, z: 0 }
-        };
-    }
-
     setName(newName) {
         const clean = (newName || '').trim().slice(0, 24);
         if (!clean) return;
-
-        if (this.multiplayerOnline && this.socket) {
-            // Multiplayer: server is authoritative — it'll echo back via 'updated'.
+        if (this.multiplayerOnline) {
+            // The server answers with 'updated', to everyone.
             this._send({ type: 'rename', name: clean });
             return;
         }
-
-        // Single-player: keep the name purely local for the roster UI.
-        if (!this.self) {
-            this.self = { id: 'local', name: clean, color: '#d4a050', position: { x: 0, y: 0, z: 0 } };
-        } else {
-            this.self.name = clean;
-        }
+        this.self.name = clean;
         this.onRoster(this._rosterSnapshot());
     }
 
     shareCode(source, filename) {
-        if (!this.multiplayerOnline || !this.socket) return;
         this._send({ type: 'code', source, filename: filename || 'shared.asm' });
     }
 
@@ -1428,12 +1348,10 @@ class AssemblyViewer {
         if (!window.matchMedia) return;
         const arm = () => {
             const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
-            const onChange = () => {
-                mq.removeEventListener('change', onChange);
+            mq.addEventListener('change', () => {
                 this._resize();
                 arm();
-            };
-            mq.addEventListener('change', onChange);
+            }, { once: true });
         };
         arm();
     }
@@ -1446,6 +1364,14 @@ class AssemblyViewer {
         this.camera.updateProjectionMatrix();
         this.renderer.setPixelRatio(this._pixelRatio());
         this.renderer.setSize(w, h);
+        this._render();                 // resizing blanks the canvas
+    }
+
+    _render() {
+        this._dirty = false;
+        this._seenPos.copy(this.camera.position);
+        this._seenTurn.copy(this.camera.quaternion);
+        this.renderer.render(this.scene, this.camera);
     }
 
     _loop() {
@@ -1453,42 +1379,30 @@ class AssemblyViewer {
         const dt = Math.min(this.clock.getDelta(), 0.1);
         const step = dt * 60;
 
-        // Three seconds of mostly-slow frames and we render fewer pixels.
+        // Three seconds of mostly slow frames and it draws fewer pixels from then on.
         // Only ever steps down: flipping back and forth would look worse.
-        if (dt > 1 / 30) this.slowFrames++; else if (this.slowFrames > 0) this.slowFrames--;
-        if (this.slowFrames > 90 && this.dprCap > 1 && this._pixelRatio() > 1) {
-            this.dprCap = Math.max(1, this.dprCap - 0.5);
+        if (dt > 1 / 30) this.slowFrames++;
+        else if (this.slowFrames > 0) this.slowFrames--;
+        if (this.slowFrames > 90 && this._pixelRatio() > 1) {
+            this.dprCap = Math.max(1, this._pixelRatio() - 0.5);
             this.slowFrames = 0;
             this._resize();
         }
 
         this._flyStep(dt);
         this._flightStep(dt);
-        this._updateProjectiles(step);
+        this._updateRemotes(dt);
+        if (this.projectiles.length) this._updateProjectiles(step);
+        if (this.effects.length) this._updateEffects(step);
 
-        // Selected instruction wobble
-        if (this.selected) {
-            const t = performance.now() * 0.003;
-            this.selected.rotation.y = Math.sin(t) * 0.25;
-        }
-
-        // Avatars slowly rotate so you can tell they're alive.
-        for (const [, entry] of this.remote) {
-            entry.group.rotation.y += 0.008 * step;
-        }
-
-        // Hide far-away text sprites. They're unreadable at that range and
-        // each one is its own draw call. Every few frames is plenty.
-        if (this._frame++ % 6 === 0) {
-            const cam = this.camera.position;
-            const range2 = LABEL_RANGE * LABEL_RANGE;
-            for (const s of this.labels) {
-                s.visible = s.getWorldPosition(this._labelPos).distanceToSquared(cam) < range2;
-            }
-        }
-
-        this.renderer.render(this.scene, this.camera);
+        const moved = !this._seenPos.equals(this.camera.position) || !this._seenTurn.equals(this.camera.quaternion);
+        if (this._dirty || moved || this.projectiles.length || this.effects.length) this._render();
     }
 }
+
+AssemblyViewer.COLORS = COLORS;
+AssemblyViewer.colorOf = (node) => COLORS[colorKey(node)] || (node.kind === 'section' ? 'var(--green)' : COLORS.other);
+// Colors and names come from other people's browsers.
+AssemblyViewer.safeColor = (c) => (/^#[0-9a-fA-F]{6}$/.test(c) ? c : AVATAR_COLORS[0]);
 
 window.AssemblyViewer = AssemblyViewer;

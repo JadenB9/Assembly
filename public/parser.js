@@ -14,7 +14,8 @@ const JUMP      = new Set([
     'jc','jnc','jo','jno','js','jns','jp','jnp','call','ret','retn','loop','loope','loopne','loopz','loopnz'
 ]);
 const SYS       = new Set(['int','syscall','sysenter','sysexit','hlt','cli','sti','cld','std','clc','stc','nop','iret']);
-const STR_OPS   = new Set(['movsb','movsw','movsd','stosb','stosw','stosd','lodsb','lodsw','lodsd','cmpsb','cmpsw','cmpsd','scasb','scasw','scasd']);
+// b, w, d and q in Intel syntax; GAS writes l for d
+const STR_OPS   = new Set(['movs','stos','lods','cmps','scas'].flatMap((op) => [...'bwdlq'].map((size) => op + size)));
 
 // "jmp eax" is an indirect jump, not a jump to a label called eax.
 const REGS = new Set(('rax rbx rcx rdx rsi rdi rbp rsp eax ebx ecx edx esi edi ebp esp ' +
@@ -39,7 +40,6 @@ class Parser {
         const labels = new Map();   // name -> index in nodes (locals stored as "parent.local" too)
         let section = null;
         let scope = '';             // last non-local label, for NASM ".local" labels
-        let index = 0;
         const externs = new Set();  // names declared with "extern"
 
         for (let lineNo = 0; lineNo < lines.length; lineNo++) {
@@ -57,7 +57,7 @@ class Parser {
                     name: section,
                     line: lineNo,
                     raw: stripped,
-                    index: index++,
+                    index: nodes.length,
                     section
                 });
                 continue;
@@ -77,7 +77,7 @@ class Parser {
                     kind: 'directive',
                     raw: stripped,
                     line: lineNo,
-                    index: index++,
+                    index: nodes.length,
                     section
                 });
                 continue;
@@ -89,10 +89,10 @@ class Parser {
                 const name = labelMatch[1];
                 const rest = labelMatch[2].trim();
                 if (name.startsWith('.') && scope) {
-                    labels.set(scope + name, index);
-                    if (!labels.has(name)) labels.set(name, index);
+                    labels.set(scope + name, nodes.length);
+                    if (!labels.has(name)) labels.set(name, nodes.length);
                 } else {
-                    labels.set(name, index);
+                    labels.set(name, nodes.length);
                     scope = name;
                 }
                 nodes.push({
@@ -100,16 +100,16 @@ class Parser {
                     name,
                     raw: `${name}:`,
                     line: lineNo,
-                    index: index++,
+                    index: nodes.length,
                     section
                 });
                 if (rest) {
                     // "msg: db 'hi', 0" is data, anything else is an instruction
                     const dataRest = rest.match(DATA_DIRECTIVE);
                     if (dataRest) {
-                        nodes.push(this.dataNode(name, dataRest[1], dataRest[2], rest, lineNo, section, index++));
+                        nodes.push(this.dataNode(name, dataRest[1], dataRest[2], rest, lineNo, section, nodes.length));
                     } else {
-                        const insn = this.parseInstruction(rest, lineNo, section, index++, scope);
+                        const insn = this.parseInstruction(rest, lineNo, section, nodes.length, scope);
                         if (insn) nodes.push(insn);
                     }
                 }
@@ -119,11 +119,11 @@ class Parser {
             // Data directive: "name db 'hello', 0"
             const dataMatch = stripped.match(/^([A-Za-z_.$][\w.$]*)\s+(db|dw|dd|dq|dt|resb|resw|resd|resq|equ)\b\s*(.*)$/i);
             if (dataMatch) {
-                nodes.push(this.dataNode(dataMatch[1], dataMatch[2], dataMatch[3], stripped, lineNo, section, index++));
+                nodes.push(this.dataNode(dataMatch[1], dataMatch[2], dataMatch[3], stripped, lineNo, section, nodes.length));
                 continue;
             }
 
-            const insn = this.parseInstruction(stripped, lineNo, section, index++, scope);
+            const insn = this.parseInstruction(stripped, lineNo, section, nodes.length, scope);
             if (insn) nodes.push(insn);
         }
 
