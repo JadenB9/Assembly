@@ -104,6 +104,6 @@ public/
   parser.js          .asm → instruction list (labels, sections, jump targets)
   opcodes.js         What each instruction does and which category it is in
   samples.js         The built-in sample programs
-  fonts/             Azeret Mono and Atkinson Hyperlegible Next, with their licenses
+  fonts/             IBM Plex Sans, Space Grotesk and JetBrains Mono, with their license
   vendor/three.min.js
 ```

@@ -24,14 +24,18 @@ function el(tag, props, ...children) {
 
 // ===== Theme, shared with the rest of j4den.com through localStorage.theme =====
 
-const PAPER = { light: '#fbfcf8', dark: '#14221d' };
+const PAPER = { light: '#ffffff', dark: '#0a0a0a' };
 const currentTheme = () => (root.dataset.theme === 'light' ? 'light' : 'dark');
 
 function applyTheme(name) {
     root.dataset.theme = name;
     $('btnTheme').textContent = name === 'light' ? 'Dark theme' : 'Light theme';
     document.querySelector('meta[name="theme-color"]').content = PAPER[name];
-    if (viewer) viewer.setTheme(name);
+    if (!viewer) return;
+    viewer.setTheme(name);
+    if (!viewer.nodes.length) return;
+    paintLegend(viewer.nodes);
+    if ($('stale').hidden) markGutter(viewer.nodes);
 }
 $('btnTheme').addEventListener('click', () => {
     const next = currentTheme() === 'light' ? 'dark' : 'light';
@@ -110,7 +114,6 @@ function markGutter(nodes) {
 
 function syncScroll() {
     $gutter.scrollTop = $code.scrollTop;
-    $editor.style.setProperty('--scroll', `${$code.scrollTop}px`);
 }
 
 /** Highlights a line, from 0, and scrolls to it. -1 for none. */
@@ -177,7 +180,7 @@ function paintLegend(nodes) {
     const used = new Set(nodes.map((n) => (n.kind === 'instruction' ? n.category : n.kind)));
     $('legend').replaceChildren(...LEGEND.filter(([key]) => used.has(key)).map(([key, name]) => {
         const swatch = el('i');
-        swatch.style.background = window.AssemblyViewer.COLORS[key];
+        swatch.style.background = window.AssemblyViewer.colorFor(key);
         return el('li', {}, swatch, name);
     }));
 }

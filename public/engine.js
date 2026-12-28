@@ -6,28 +6,30 @@
 // is one mesh cut from a single sheet of characters, and all arcs are one mesh. A frame is
 // only drawn when something in it has changed.
 
-const INK = 0x17231d;
-
-// Block colors by category. The page uses the same list for its legend and line numbers.
-// They are all light enough for ink lettering, on the shaded sides too.
+// What a line is, by the color of its lettering, as an editor would show it. The page uses
+// the same list for its legend and line numbers. The first color is for a black page.
 const COLORS = {
-    move:  '#f0bd3a',
-    arith: '#94c97a',
-    logic: '#6cc7b4',
-    cmp:   '#87b9ea',
-    jump:  '#ee8a72',
-    sys:   '#c9a5e6',
-    strop: '#eadf7c',
-    other: '#c4c1b6',
-    label: '#fdfdf6',
-    data:  '#a9bcc6',
-    directive: '#96a59c'
+    move:  ['#e4e4e4', '#1d1d1d'],
+    arith: ['#8fc97c', '#2c6e20'],
+    logic: ['#74c5ba', '#0f6a60'],
+    cmp:   ['#86b4ea', '#1c559c'],
+    jump:  ['#f0897a', '#b0301c'],
+    sys:   ['#c79fe4', '#76409b'],
+    strop: ['#ddc76a', '#765a00'],
+    other: ['#a8a8a8', '#5a5a5a'],
+    label: ['#ffffff', '#000000'],
+    data:  ['#9fb4c0', '#46606e'],
+    directive: ['#8c8c8c', '#666666']
 };
 
+// Blocks are plain boxes with colored lettering. Labels and sections are the other way
+// round, so the places a program jumps to stand out.
 const THEMES = {
-    light: { bg: 0xd3dfd6, ground: 0xc3d2c7, grid: 0xa9bcae, ring: 0x7d9386, arc: 0xa92f20, picked: 0x17231d, section: 0x1c5a44, sectionText: 0xffffff },
-    dark:  { bg: 0x1b302a, ground: 0x223b34, grid: 0x34524a, ring: 0x5a7f78, arc: 0xff9a86, picked: 0xffffff, section: 0xbfe3c4, sectionText: INK }
+    light: { bg: 0xffffff, ground: 0xffffff, grid: 0xe4e4e4, ring: 0xa3a3a3, arc: 0xb0301c, picked: 0x0a0a0a, block: 0xf1f1f1, hover: 0xd9d9d9, solid: 0x1d1d1d, onSolid: 0xffffff },
+    dark:  { bg: 0x0a0a0a, ground: 0x0a0a0a, grid: 0x1f1f1f, ring: 0x454545, arc: 0xf0897a, picked: 0xffffff, block: 0x242424, hover: 0x3d3d3d, solid: 0xf2f2f2, onSolid: 0x0a0a0a }
 };
+const isSolid = (node) => node.kind === 'section' || node.kind === 'label';
+const pageTheme = () => (document.documentElement.dataset.theme === 'light' ? 1 : 0);
 
 // Layout
 const RADIUS   = 11;
@@ -59,8 +61,8 @@ const DAMAGE_PER_HIT   = 25;
 const MOVE_TICK_MS     = 60;       // how often a moving player reports in
 const MAX_PROJECTILES  = 64;       // a spamming remote player can't fill the scene
 
-const MY_SHOT = 0xd9820f;
-const THEIR_SHOT = 0xc8321f;
+const MY_SHOT = 0xddc76a;
+const THEIR_SHOT = 0xf0705f;
 const AVATAR_COLORS = ['#d4a050', '#6a9955', '#569cd6', '#d16969', '#c586c0', '#4ec9b0', '#dcdcaa', '#9cdcfe'];
 
 // The sheet of characters: a 16 x 8 grid on a 1024 px square
@@ -163,7 +165,7 @@ class AssemblyViewer {
     // ===== The room =====
 
     _setupRoom() {
-        this.scene.add(new THREE.HemisphereLight(0xffffff, 0xc4d0c6, 0.92));
+        this.scene.add(new THREE.HemisphereLight(0xffffff, 0xc8c8c8, 0.92));
         const sun = new THREE.DirectionalLight(0xffffff, 0.2);
         sun.position.set(30, 60, 45);
         this.scene.add(sun);
@@ -231,7 +233,7 @@ class AssemblyViewer {
         this.letters = null;
 
         if (document.fonts && document.fonts.load) {
-            document.fonts.load(`600 ${FONT_PX}px "Azeret Mono"`).then(() => {
+            document.fonts.load(`600 ${FONT_PX}px "JetBrains Mono"`).then(() => {
                 this._drawSheet();
                 for (const [, entry] of this.remote) this._relabelAvatar(entry);
             }).catch(() => {});
@@ -242,7 +244,7 @@ class AssemblyViewer {
         const { canvas, chars } = this.sheet;
         const ctx = canvas.getContext('2d');
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.font = `600 ${FONT_PX}px "Azeret Mono", Consolas, monospace`;
+        ctx.font = `600 ${FONT_PX}px "JetBrains Mono", Consolas, monospace`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'alphabetic';
         ctx.fillStyle = '#ffffff';     // the color comes from the vertices
@@ -290,7 +292,8 @@ class AssemblyViewer {
             const cos = Math.cos(node.angle);
             const w = LETTER * node.scale;
             const h = w * (CELL_H / CELL_W);
-            ink.setHex(node.kind === 'section' ? THEMES[this.theme].sectionText : INK);
+            if (isSolid(node)) ink.setHex(THEMES[this.theme].onSolid);
+            else ink.set((COLORS[colorKey(node)] || COLORS.other)[this.theme === 'light' ? 1 : 0]);
 
             for (const side of [1, -1]) {
                 // "right" for someone facing this side of the block
@@ -769,10 +772,8 @@ class AssemblyViewer {
 
     _paintBlock(node) {
         if (!node || !this.blocks) return;
-        const color = new THREE.Color();
-        if (node.kind === 'section') color.setHex(THEMES[this.theme].section);
-        else color.set(COLORS[colorKey(node)] || COLORS.other);
-        if (node === this.hovered && node !== this.selected) color.lerp(new THREE.Color(0xffffff), 0.45);
+        const t = THEMES[this.theme], color = new THREE.Color(isSolid(node) ? t.solid : t.block);
+        if (node === this.hovered && node !== this.selected) color.lerp(new THREE.Color(t.hover), isSolid(node) ? 0.35 : 1);
         this.blocks.setColorAt(node.index, color);
         this.blocks.instanceColor.needsUpdate = true;
         this._dirty = true;
@@ -1262,7 +1263,7 @@ class AssemblyViewer {
         const color = AssemblyViewer.safeColor(entry.data.color);
         entry.material.color.set(color);
 
-        const font = '600 52px "Atkinson", "Segoe UI", sans-serif';
+        const font = '600 46px "JetBrains Mono", Consolas, monospace';
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d');
         const text = entry.data.name || 'guest';
@@ -1272,7 +1273,7 @@ class AssemblyViewer {
         ctx.fillStyle = color;
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.font = font;                // resizing a canvas resets it
-        ctx.fillStyle = '#17231d';
+        ctx.fillStyle = '#0a0a0a';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 3);
@@ -1400,8 +1401,8 @@ class AssemblyViewer {
     }
 }
 
-AssemblyViewer.COLORS = COLORS;
-AssemblyViewer.colorOf = (node) => COLORS[colorKey(node)] || (node.kind === 'section' ? 'var(--green)' : COLORS.other);
+AssemblyViewer.colorFor = (key) => (COLORS[key] || COLORS.other)[pageTheme()];
+AssemblyViewer.colorOf = (node) => (node.kind === 'section' ? 'var(--bright)' : AssemblyViewer.colorFor(colorKey(node)));
 // Colors and names come from other people's browsers.
 AssemblyViewer.safeColor = (c) => (/^#[0-9a-fA-F]{6}$/.test(c) ? c : AVATAR_COLORS[0]);
 

@@ -5,11 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Assembly in 3D</title>
     <meta name="description" content="Paste or open an x86 assembly program and walk around it in 3D: one block for every line, with its jumps drawn in. Anyone else on the page is in the room with you.">
-    <meta name="theme-color" content="#fbfcf8">
+    <meta name="theme-color" content="#0a0a0a">
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     <script src="boot.js?v=2"></script>
-    <link rel="preload" href="fonts/azeret-mono.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="style.css?v=2">
+    <link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
     <header class="head">
@@ -39,10 +39,8 @@
                 <span id="stale" hidden>Edited, not assembled yet</span>
             </div>
             <div class="editor">
-                <div class="holes" aria-hidden="true"></div>
                 <div class="gutter" id="gutter" aria-hidden="true"></div>
                 <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Assembly source" placeholder="; Paste or drop an .asm or .s file here"></textarea>
-                <div class="holes" aria-hidden="true"></div>
             </div>
             <ul class="legend" id="legend" aria-label="Block colors"></ul>
         </section>
@@ -153,7 +151,7 @@
     <script src="parser.js?v=2"></script>
     <script src="opcodes.js?v=2"></script>
     <script src="samples.js?v=2"></script>
-    <script src="engine.js?v=2"></script>
-    <script src="app.js?v=2"></script>
+    <script src="engine.js?v=3"></script>
+    <script src="app.js?v=4"></script>
 </body>
 </html>
