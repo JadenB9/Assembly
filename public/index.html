@@ -9,6 +9,7 @@
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     <script src="boot.js?v=2"></script>
     <link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="icons.css?v=1">
     <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
@@ -23,13 +24,13 @@
         <section class="tools" aria-label="Program">
             <div class="row">
                 <select id="sampleSelect" aria-label="Sample program"></select>
-                <button id="btnExample" type="button">Load</button>
-                <label class="button file">Open file<input type="file" id="fileInput" accept=".asm,.s,.inc,.nasm,text/plain"></label>
+                <button data-icon="code" id="btnExample" type="button">Load</button>
+                <label data-icon="folder" class="button file">Open file<input type="file" id="fileInput" accept=".asm,.s,.inc,.nasm,text/plain"></label>
             </div>
             <div class="row">
-                <button id="btnLink" type="button" title="Puts the program in the page address and copies it">Copy link</button>
-                <button id="btnSave" type="button">Download</button>
-                <button id="btnShare" type="button" title="Loads this program for everyone in the room">Share with room</button>
+                <button data-icon="link" id="btnLink" type="button" title="Puts the program in the page address and copies it">Copy link</button>
+                <button data-icon="download" id="btnSave" type="button">Download</button>
+                <button data-icon="people" id="btnShare" type="button" title="Loads this program for everyone in the room">Share with room</button>
             </div>
         </section>
 
@@ -58,9 +59,9 @@
             </table>
             <dl id="detList"></dl>
             <div class="row">
-                <button id="btnPrev" type="button" title="Previous block (P)">Previous</button>
-                <button id="btnNext" type="button" title="Next block (N)">Next</button>
-                <button id="btnFlyTo" type="button">Fly to it</button>
+                <button data-icon="left" id="btnPrev" type="button" title="Previous block (P)">Previous</button>
+                <button data-icon="right" id="btnNext" type="button" title="Next block (N)">Next</button>
+                <button data-icon="send" id="btnFlyTo" type="button">Fly to it</button>
             </div>
         </section>
 
@@ -72,7 +73,7 @@
                 <span><b id="sData">0</b> data</span>
                 <span class="warn" id="sWarnItem" title="Jumps to labels that are not in this file" hidden><b id="sWarn">0</b> unresolved</span>
             </p>
-            <button class="main-button" id="btnCompile" type="button" title="Rebuilds the blocks from the listing">Assemble <kbd id="compileKey">Ctrl+Enter</kbd></button>
+            <button data-icon="play" class="main-button" id="btnCompile" type="button" title="Rebuilds the blocks from the listing">Assemble <kbd id="compileKey">Ctrl+Enter</kbd></button>
         </footer>
 
         <section class="view" id="viewport" aria-label="3D view">
@@ -105,8 +106,8 @@
                     </tbody>
                 </table>
                 <div class="row">
-                    <button id="btnReset" type="button">Reset view</button>
-                    <button id="btnHelp" type="button" aria-controls="hint" aria-expanded="true">Controls</button>
+                    <button data-icon="home" id="btnReset" type="button">Reset view</button>
+                    <button data-icon="keyboard" id="btnHelp" type="button" aria-controls="hint" aria-expanded="true">Controls</button>
                 </div>
             </div>
 
