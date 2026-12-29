@@ -29,7 +29,7 @@ const currentTheme = () => (root.dataset.theme === 'light' ? 'light' : 'dark');
 
 function applyTheme(name) {
     root.dataset.theme = name;
-    $('btnTheme').textContent = name === 'light' ? 'Dark theme' : 'Light theme';
+    $('btnTheme').textContent = name === 'light' ? 'Dark' : 'Light';
     document.querySelector('meta[name="theme-color"]').content = PAPER[name];
     if (!viewer) return;
     viewer.setTheme(name);
