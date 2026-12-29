@@ -10,7 +10,7 @@
     <script src="boot.js?v=3"></script>
     <link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="icons.css?v=1">
-    <link rel="stylesheet" href="style.css?v=6">
+    <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
     <header class="head">
@@ -41,7 +41,7 @@
             </div>
             <div class="editor">
                 <div class="gutter" id="gutter" aria-hidden="true"></div>
-                <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Assembly source" placeholder="; Paste or drop an .asm or .s file here"></textarea>
+                <textarea id="code" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" aria-label="Assembly source" placeholder="; Paste or drop an .asm or .s file here"></textarea>
             </div>
             <ul class="legend" id="legend" aria-label="Block colors"></ul>
         </section>
@@ -142,7 +142,7 @@
             <summary><span id="statusText">Connecting</span><span id="userCount"></span></summary>
             <ul id="userList" aria-label="Players"></ul>
             <form id="nameForm">
-                <input type="text" id="nameInput" maxlength="24" placeholder="Your name" aria-label="Your name" autocomplete="off">
+                <input type="text" id="nameInput" maxlength="24" placeholder="Your name" aria-label="Your name" autocomplete="off" autocorrect="off" enterkeyhint="done">
                 <button type="submit">Set</button>
             </form>
         </details>
@@ -152,7 +152,7 @@
     <script src="parser.js?v=2"></script>
     <script src="opcodes.js?v=2"></script>
     <script src="samples.js?v=2"></script>
-    <script src="engine.js?v=4"></script>
-    <script src="app.js?v=5"></script>
+    <script src="engine.js?v=5"></script>
+    <script src="app.js?v=6"></script>
 </body>
 </html>

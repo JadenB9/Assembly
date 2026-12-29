@@ -8,6 +8,8 @@ const MAX_FILE_BYTES = 512 * 1024;
 const MAX_LINK_CHARS = 32 * 1024;      // longer than this and most apps cut the link off
 const ASM_FILE = /\.(asm|s|inc|nasm|txt)$/i;
 
+const FINGERS = matchMedia('(pointer: coarse)');
+
 const root = document.documentElement;
 const $view = $('viewport');
 const $code = $('code');
@@ -158,7 +160,38 @@ function setSource(text, name) {
 }
 
 if (/Mac|iPhone|iPad/.test(navigator.platform)) $('compileKey').textContent = '⌘ Return';
-$('btnCompile').addEventListener('click', assemble);
+$('btnCompile').addEventListener('click', () => {
+    assemble();
+    if (!FINGERS.matches) return;
+    // on a phone the room may be a long way up, or under the keyboard
+    $code.blur();
+    setTimeout(() => $view.scrollIntoView({ block: 'nearest' }), 350);
+});
+
+// An iPhone's keyboard lies over the page instead of making it smaller. While the listing is being
+// edited it fills just the part above, with Assemble under it (body.typing in style.css).
+(function followKeyboard() {
+    const seen = window.visualViewport;
+    if (!seen || !FINGERS.matches) return;
+    let width = 0, full = 0;
+    const look = () => {
+        if (seen.scale > 1.05) return;
+        if (Math.round(seen.width) !== width) { width = Math.round(seen.width); full = 0; }
+        full = Math.max(full, seen.height, root.clientHeight);
+        const typing = full - seen.height > 140 && document.activeElement === $code;
+        const was = document.body.classList.contains('typing');
+        root.style.setProperty('--seen', `${seen.height}px`);
+        root.style.setProperty('--seen-top', `${seen.offsetTop}px`);
+        document.body.classList.toggle('typing', typing);
+        if (!typing || was) return;
+        const lineHeight = parseFloat(getComputedStyle($code).lineHeight);
+        const y = $code.value.slice(0, $code.selectionStart).split('\n').length * lineHeight;
+        if (y > $code.scrollTop + $code.clientHeight - 10 || y < $code.scrollTop + lineHeight) $code.scrollTop = Math.max(0, y - $code.clientHeight / 2);
+        syncScroll();
+    };
+    for (const type of ['resize', 'scroll']) seen.addEventListener(type, look);
+    for (const type of ['focusin', 'focusout']) document.addEventListener(type, () => setTimeout(look, 60));
+})();
 
 const LEGEND = [
     ['move', 'Move'], ['arith', 'Arithmetic'], ['logic', 'Logic'], ['cmp', 'Compare'], ['jump', 'Jump, call'],
@@ -496,6 +529,16 @@ async function copyText(text) {
     }
 }
 
+// Safari only lets a page copy inside the tap itself, so a link that is still being made goes in as a promise.
+async function copyLater(text) {
+    try {
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((t) => new Blob([t], { type: 'text/plain' })) })]);
+        return true;
+    } catch (_) {
+        return copyText(await text);
+    }
+}
+
 $('btnLink').addEventListener('click', async () => {
     const text = $code.value;
     if (!text.trim()) {
@@ -503,13 +546,20 @@ $('btnLink').addEventListener('click', async () => {
         return;
     }
     try {
-        const hash = await encodeLink(text, $('sFile').textContent.trim() || 'shared.asm');
+        const tooLong = new Error('too long');
+        const making = encodeLink(text, $('sFile').textContent.trim() || 'shared.asm');
+        const copied = copyLater(making.then((hash) => {
+            if (hash.length > MAX_LINK_CHARS) throw tooLong;
+            return location.origin + location.pathname + location.search + hash;
+        }));
+        copied.catch(() => { /* said below */ });
+        const hash = await making;
         if (hash.length > MAX_LINK_CHARS) {
             notice('This program is too long to fit in a link. Download it instead.', 2600);
             return;
         }
         history.replaceState(null, '', location.pathname + location.search + hash);
-        notice(await copyText(location.href) ? 'Link copied' : 'The link is in the address bar');
+        notice(await copied ? 'Link copied' : 'The link is in the address bar');
     } catch (err) {
         console.error(err);
         notice('The link could not be made', 2600);

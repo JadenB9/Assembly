@@ -1128,9 +1128,21 @@ class AssemblyViewer {
 
             if (retrying) {
                 this._reconnectAttempts++;
-                setTimeout(() => this._connectSocket(url), 1500 * this._reconnectAttempts);
+                this._retry = setTimeout(() => this._connectSocket(url), 1500 * this._reconnectAttempts);
             }
         });
+
+        // A phone cuts the line while the page is in the background: back in front, start over.
+        if (!this._watching) {
+            this._watching = true;
+            document.addEventListener('visibilitychange', () => {
+                if (document.hidden || !this.everOnline || this.socket.readyState !== WebSocket.CLOSED) return;
+                clearTimeout(this._retry);
+                this._reconnectAttempts = 0;
+                this._setStatus('reconnecting');
+                this._connectSocket(url);
+            });
+        }
 
         ws.addEventListener('message', (event) => {
             let msg;
