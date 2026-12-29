@@ -24,13 +24,12 @@ function el(tag, props, ...children) {
 
 // ===== Theme, shared with the rest of j4den.com through localStorage.theme =====
 
-const PAPER = { light: '#ffffff', dark: '#0a0a0a' };
 const currentTheme = () => (root.dataset.theme === 'light' ? 'light' : 'dark');
 
 function applyTheme(name) {
     root.dataset.theme = name;
     $('btnTheme').textContent = name === 'light' ? 'Dark' : 'Light';
-    document.querySelector('meta[name="theme-color"]').content = PAPER[name];
+    document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.body).backgroundColor;
     if (!viewer) return;
     viewer.setTheme(name);
     if (!viewer.nodes.length) return;
@@ -42,13 +41,6 @@ $('btnTheme').addEventListener('click', () => {
     try { localStorage.setItem('theme', next); } catch (_) { /* private window */ }
     applyTheme(next);
 });
-if (window.matchMedia) {
-    matchMedia('(prefers-color-scheme: light)').addEventListener('change', (e) => {
-        let saved = null;
-        try { saved = localStorage.getItem('theme'); } catch (_) { /* private window */ }
-        if (!saved) applyTheme(e.matches ? 'light' : 'dark');
-    });
-}
 
 // ===== The room, or a plain message when it can't be drawn =====
 

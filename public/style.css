@@ -28,15 +28,22 @@
 }
 [data-theme="dark"] {
     color-scheme: dark;
-    --page: #0a0a0a;
-    --panel: #121212;
-    --mark: #2c2c2c;
-    --ink: #cfcfcf;
-    --bright: #fafafa;
-    --ink-2: #949494;
-    --rule: #262626;
-    --edge: #454545;
+    --page: #181a1b;
+    --panel: #1d2021;
+    --mark: #373c3e;
+    --ink: #cac5be;
+    --bright: #e8e5e1;
+    --ink-2: #a9a297;
+    --rule: #363b3d;
+    --edge: #575e61;
     --red: #f0705f;
+}
+/* the third choice of the switch: black instead of gray */
+@media screen {
+    :root[data-shade="black"]:not([data-theme="light"]) {
+        --page: #0a0a0a; --panel: #121212; --mark: #2c2c2c; --ink: #cfcfcf; --bright: #fafafa;
+        --ink-2: #949494; --rule: #262626; --edge: #454545;
+    }
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }

@@ -1,11 +1,9 @@
 // Runs before the first paint. localStorage.theme is shared with the rest of j4den.com;
-// with nothing saved the page follows the device. The attribute is always set, because the
+// with nothing saved it is dark. The attribute is always set, because the
 // site's own stylesheets read it too.
 (function () {
     var name = null;
     try { name = localStorage.getItem('theme'); } catch (_) { /* private window */ }
-    if (name !== 'light' && name !== 'dark') {
-        name = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-    }
-    document.documentElement.setAttribute('data-theme', name);
+    document.documentElement.setAttribute('data-theme', name === 'light' ? 'light' : 'dark');
+    try { if (localStorage.getItem('shade') === 'black') document.documentElement.setAttribute('data-shade', 'black'); } catch (_) { /* private window */ }
 })();

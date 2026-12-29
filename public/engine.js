@@ -26,8 +26,10 @@ const COLORS = {
 // round, so the places a program jumps to stand out.
 const THEMES = {
     light: { bg: 0xffffff, ground: 0xffffff, grid: 0xe4e4e4, ring: 0xa3a3a3, arc: 0xb0301c, picked: 0x0a0a0a, block: 0xf1f1f1, hover: 0xd9d9d9, solid: 0x1d1d1d, onSolid: 0xffffff },
-    dark:  { bg: 0x0a0a0a, ground: 0x0a0a0a, grid: 0x1f1f1f, ring: 0x454545, arc: 0xf0897a, picked: 0xffffff, block: 0x242424, hover: 0x3d3d3d, solid: 0xf2f2f2, onSolid: 0x0a0a0a }
+    dark:  { bg: 0x181a1b, ground: 0x181a1b, grid: 0x2a2e30, ring: 0x575e61, arc: 0xf0897a, picked: 0xffffff, block: 0x2c3133, hover: 0x464d50, solid: 0xe8e5e1, onSolid: 0x181a1b },
+    black: { bg: 0x0a0a0a, ground: 0x0a0a0a, grid: 0x1f1f1f, ring: 0x454545, arc: 0xf0897a, picked: 0xffffff, block: 0x242424, hover: 0x3d3d3d, solid: 0xf2f2f2, onSolid: 0x0a0a0a }
 };
+const themeOf = (name) => (name !== 'light' && document.documentElement.dataset.shade === 'black' ? THEMES.black : THEMES[name]);
 const isSolid = (node) => node.kind === 'section' || node.kind === 'label';
 const pageTheme = () => (document.documentElement.dataset.theme === 'light' ? 1 : 0);
 
@@ -187,7 +189,7 @@ class AssemblyViewer {
     }
 
     _paintRoom() {
-        const t = THEMES[this.theme];
+        const t = themeOf(this.theme);
         this.scene.background.setHex(t.bg);
         this.scene.fog.color.setHex(t.bg);
         this.ground.material.color.setHex(t.ground);
@@ -292,7 +294,7 @@ class AssemblyViewer {
             const cos = Math.cos(node.angle);
             const w = LETTER * node.scale;
             const h = w * (CELL_H / CELL_W);
-            if (isSolid(node)) ink.setHex(THEMES[this.theme].onSolid);
+            if (isSolid(node)) ink.setHex(themeOf(this.theme).onSolid);
             else ink.set((COLORS[colorKey(node)] || COLORS.other)[this.theme === 'light' ? 1 : 0]);
 
             for (const side of [1, -1]) {
@@ -772,7 +774,7 @@ class AssemblyViewer {
 
     _paintBlock(node) {
         if (!node || !this.blocks) return;
-        const t = THEMES[this.theme], color = new THREE.Color(isSolid(node) ? t.solid : t.block);
+        const t = themeOf(this.theme), color = new THREE.Color(isSolid(node) ? t.solid : t.block);
         if (node === this.hovered && node !== this.selected) color.lerp(new THREE.Color(t.hover), isSolid(node) ? 0.35 : 1);
         this.blocks.setColorAt(node.index, color);
         this.blocks.instanceColor.needsUpdate = true;
