@@ -106,7 +106,8 @@ select { min-width: 0; padding: 0 6px; }
     padding: 9px 16px 8px;
     border-bottom: 1px solid var(--rule);
 }
-.head h1 { font: 700 15px/1.4 var(--mono); color: var(--bright); }
+.head h1 { font: 700 16px/1.4 var(--display); color: var(--bright); }
+.head .j4-back ~ h1 { margin-left: -6px; }
 .head p { flex: 1; min-width: 0; color: var(--ink-2); }
 .head .plain { min-height: 0; }
 
