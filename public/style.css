@@ -1,6 +1,6 @@
 /* A code listing next to the room it builds. Half dark or half light, like the rest of j4den.com. */
 
-@font-face { font-family: "Plex Sans"; src: url("fonts/plex-sans.woff2") format("woff2"); font-weight: 100 700; font-display: swap; }
+@font-face { font-family: "J4 Sans"; src: url("fonts/j4-sans.woff2") format("woff2"); font-weight: 100 700; font-display: swap; }
 @font-face { font-family: "Space Grotesk"; src: url("fonts/space-grotesk.woff2") format("woff2"); font-weight: 300 700; font-display: swap; }
 @font-face {
     font-family: "JetBrains Mono";
@@ -21,8 +21,8 @@
     --edge: #9f9c96;
     --red: #b32614;
     --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
-    --sans: "Plex Sans", "Segoe UI", system-ui, sans-serif;
-    --display: "Space Grotesk", "Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --sans: "J4 Sans", "Segoe UI", system-ui, sans-serif;
+    --display: "Space Grotesk", "J4 Sans", "Segoe UI", system-ui, sans-serif;
     --radius: 6px;
     --line: 20px;
 }

@@ -106,7 +106,7 @@ public/
   parser.js          .asm → instruction list (labels, sections, jump targets)
   opcodes.js         What each instruction does and which category it is in
   samples.js         The built-in sample programs
-  fonts/             IBM Plex Sans, Space Grotesk and JetBrains Mono, with their license
+  fonts/             J4 Sans (IBM Plex Sans, cut down and renamed), Space Grotesk and JetBrains Mono, with their license
   vendor/three.min.js
 scripts/copy-to-site.mjs   Copies public/ into the j4den.com site repo
 ```
