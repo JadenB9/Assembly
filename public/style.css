@@ -1,4 +1,4 @@
-/* A code listing next to the room it builds. Plain black or white, like the rest of j4den.com. */
+/* A code listing next to the room it builds. Half dark or half light, like the rest of j4den.com. */
 
 @font-face { font-family: "Plex Sans"; src: url("fonts/plex-sans.woff2") format("woff2"); font-weight: 100 700; font-display: swap; }
 @font-face { font-family: "Space Grotesk"; src: url("fonts/space-grotesk.woff2") format("woff2"); font-weight: 300 700; font-display: swap; }
@@ -11,14 +11,14 @@
 
 :root {
     color-scheme: light;
-    --page: #ffffff;
-    --panel: #f6f6f6;
+    --page: #f2f1ef;
+    --panel: #faf9f8;
     --mark: #e2e2e2;
-    --ink: #303030;
-    --bright: #0a0a0a;
-    --ink-2: #636363;
-    --rule: #dcdcdc;
-    --edge: #a3a3a3;
+    --ink: #34322f;
+    --bright: #191816;
+    --ink-2: #5f5b55;
+    --rule: #d7d5d1;
+    --edge: #9f9c96;
     --red: #b32614;
     --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
     --sans: "Plex Sans", "Segoe UI", system-ui, sans-serif;
@@ -37,13 +37,6 @@
     --rule: #363b3d;
     --edge: #575e61;
     --red: #f0705f;
-}
-/* the third choice of the switch: black instead of gray */
-@media screen {
-    :root[data-shade="black"]:not([data-theme="light"]) {
-        --page: #0a0a0a; --panel: #121212; --mark: #2c2c2c; --ink: #cfcfcf; --bright: #fafafa;
-        --ink-2: #949494; --rule: #262626; --edge: #454545;
-    }
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -152,6 +145,8 @@ select { min-width: 0; padding: 0 6px; }
 }
 #sFile { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #stale { flex-shrink: 0; color: var(--red); }
+.offer { margin: 0; padding: 0 16px 6px; line-height: 20px; overflow-wrap: anywhere; }
+.offer .plain { min-height: 0; padding: 0; font: inherit; }
 
 .editor {
     flex: 1;
@@ -375,7 +370,7 @@ select { min-width: 0; padding: 0 6px; }
     .head { padding-block: 0; align-items: center; }
     .head .plain, .head a, .entry-head .plain { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }
     .head a.j4-back.j4-back { min-width: 44px; min-height: 44px; padding: 12px 0; align-items: baseline; }
-    .entry dd .plain { min-width: 44px; padding: 11px 6px; margin: -11px 0; }
+    .entry dd .plain, .offer .plain { min-width: 44px; padding: 11px 6px; margin: -11px 0; }
     /* 16 pixels, or Safari zooms in; --line is the height the numbers and the marked line go by */
     :root { --line: 24px; }
     .gutter, .editor textarea { font-size: 16px; }

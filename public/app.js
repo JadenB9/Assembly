@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 const SAMPLES = window.ASM_SAMPLES || [];
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_LINK_CHARS = 32 * 1024;      // longer than this and most apps cut the link off
+const MAX_NUMBERED = 20000;            // line numbers; the room stops at 3,000 blocks anyway
 const ASM_FILE = /\.(asm|s|inc|nasm|txt)$/i;
 
 const FINGERS = matchMedia('(pointer: coarse)');
@@ -73,24 +74,26 @@ function notice(text, duration) {
 // ===== The listing =====
 
 let gutterCount = 0;
+let marked = [];                       // the line numbers that carry a mark
 
 function paintGutter() {
-    const count = $code.value.split('\n').length;
-    if (count !== gutterCount) {
-        gutterCount = count;
-        $gutter.replaceChildren(...Array.from({ length: count }, (_, i) => el('div', { className: 'ln' }, String(i + 1))));
-    }
+    const count = Math.min($code.value.split('\n').length, MAX_NUMBERED);
+    for (; gutterCount > count; gutterCount--) $gutter.lastChild.remove();
+    const more = document.createDocumentFragment();
+    while (gutterCount < count) more.append(el('div', { className: 'ln' }, String(++gutterCount)));
+    $gutter.append(more);
     syncScroll();
 }
 
 /** Marks each line number with the color of its block, and red where a jump leads nowhere. */
 function markGutter(nodes) {
     const rows = $gutter.children;
-    for (const row of rows) {
+    for (const row of marked) {
         row.classList.remove('warn');
         row.title = '';
         row.querySelector('i')?.remove();
     }
+    marked = [];
     for (const node of nodes) {
         const row = rows[node.line];
         if (!row) continue;
@@ -98,6 +101,7 @@ function markGutter(nodes) {
             const swatch = el('i');
             swatch.style.background = window.AssemblyViewer.colorOf(node);
             row.append(swatch);
+            marked.push(row);
         }
         if (node.unresolved) {
             row.classList.add('warn');
@@ -123,7 +127,9 @@ function showLine(line) {
 }
 
 $code.addEventListener('scroll', syncScroll);
+let edited = false;                    // typed here, so it isn't replaced without asking
 $code.addEventListener('input', () => {
+    edited = true;
     // Edits move lines around, so the marks would point at the wrong ones.
     markGutter([]);
     showLine(-1);
@@ -152,7 +158,14 @@ function assemble() {
     if (viewer) viewer.load($code.value);
 }
 
+/** Asks before something else takes the place of a listing that was typed here. */
+function mayReplace(name) {
+    return !edited || !$code.value.trim() || confirm(`Replace your listing with ${name}? Your changes will be lost.`);
+}
+
 function setSource(text, name) {
+    edited = false;
+    $('offer').hidden = true;
     $code.value = text;
     $('sFile').textContent = name;
     $code.scrollTop = 0;
@@ -352,12 +365,26 @@ if (viewer) {
     viewer.onNotice = notice;
     viewer.onStatus = paintRoom;
     viewer.onRoster = paintRoom;
+    let offered = null;
     viewer.onShared = (data) => {
-        clearLinkHash();
         const name = String(data.filename || 'shared.asm').slice(0, 64);
+        // Anyone in the room can share at any time, so what was typed here stays until the reader opens theirs.
+        if (edited && $code.value.trim() && $code.value !== data.source) {
+            offered = { source: data.source, name };
+            $('offerText').textContent = `${data.by} shared ${name}. `;
+            $('offer').hidden = false;
+            return;
+        }
+        clearLinkHash();
         setSource(data.source, name);
         notice(`${data.by} shared ${name}`, 2500);
     };
+    $('btnOffer').addEventListener('click', () => {
+        if (!offered || !mayReplace(offered.name)) return;
+        clearLinkHash();
+        setSource(offered.source, offered.name);
+        offered = null;
+    });
     viewer.onLock = (locked) => {
         if (locked) notice('Press Esc to get the mouse back');
     };
@@ -418,7 +445,7 @@ SAMPLES.forEach((s, i) => $('sampleSelect').append(el('option', { value: i }, `$
 
 function loadSample() {
     const s = SAMPLES[Number($('sampleSelect').value)] || SAMPLES[0];
-    if (!s) return;
+    if (!s || !mayReplace(s.name)) return;
     clearLinkHash();
     setSource(s.source, s.name);
 }
@@ -437,6 +464,7 @@ function loadFile(file) {
     }
     const reader = new FileReader();
     reader.onload = () => {
+        if (!mayReplace(file.name)) return;
         clearLinkHash();
         setSource(reader.result, file.name);
     };
@@ -476,6 +504,8 @@ $('btnSave').addEventListener('click', () => {
 // #src=<base64url of deflate-raw>&name=file   or, in browsers that can't compress,
 // #raw=<base64url>&name=file
 
+const TOO_BIG = 'The program in that link is too big';
+
 function toBase64Url(bytes) {
     let s = '';
     for (const b of bytes) s += String.fromCharCode(b);
@@ -484,8 +514,22 @@ function toBase64Url(bytes) {
 function fromBase64Url(text) {
     return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 }
-async function pipeBytes(bytes, stream) {
-    return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+/** Stops at `limit` bytes: a short link could otherwise unpack to gigabytes. */
+async function pipeBytes(bytes, stream, limit = Infinity) {
+    const reader = new Blob([bytes]).stream().pipeThrough(stream).getReader();
+    const parts = [];
+    let size = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        size += value.length;
+        if (size > limit) {
+            reader.cancel().catch(() => {});
+            throw new Error(TOO_BIG);
+        }
+    }
+    return new Uint8Array(await new Blob(parts).arrayBuffer());
 }
 async function encodeLink(text, name) {
     const bytes = new TextEncoder().encode(text);
@@ -500,13 +544,13 @@ async function decodeLink(hash) {
     let bytes;
     if (params.get('src')) {
         if (!window.DecompressionStream) throw new Error('This browser is too old to open the link');
-        bytes = await pipeBytes(fromBase64Url(params.get('src')), new DecompressionStream('deflate-raw'));
+        bytes = await pipeBytes(fromBase64Url(params.get('src')), new DecompressionStream('deflate-raw'), MAX_FILE_BYTES);
     } else if (params.get('raw')) {
         bytes = fromBase64Url(params.get('raw'));
     } else {
         return null;
     }
-    if (bytes.length > MAX_FILE_BYTES) throw new Error('The program in that link is too big');
+    if (bytes.length > MAX_FILE_BYTES) throw new Error(TOO_BIG);
     return { text: new TextDecoder().decode(bytes), name };
 }
 function clearLinkHash() {
@@ -572,6 +616,10 @@ async function openLink() {
     try {
         const shared = await decodeLink(location.hash);
         if (!shared) return false;
+        if ($code.value !== shared.text && !mayReplace(shared.name)) {
+            clearLinkHash();
+            return true;
+        }
         setSource(shared.text, shared.name);
         return true;
     } catch (err) {

@@ -5,5 +5,4 @@
     var name = null;
     try { name = localStorage.getItem('theme'); } catch (_) { /* private window */ }
     document.documentElement.setAttribute('data-theme', name === 'light' ? 'light' : 'dark');
-    try { if (localStorage.getItem('shade') === 'black') document.documentElement.setAttribute('data-shade', 'black'); } catch (_) { /* private window */ }
 })();

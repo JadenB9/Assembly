@@ -2,15 +2,16 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="darkreader-lock">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Assembly in 3D</title>
     <meta name="description" content="Paste or open an x86 assembly program and walk around it in 3D: one block for every line, with its jumps drawn in. Anyone else on the page is in the room with you.">
     <meta name="theme-color" content="#181a1b">
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <script src="boot.js?v=3"></script>
+    <script src="boot.js?v=4"></script>
     <link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="icons.css?v=1">
-    <link rel="stylesheet" href="style.css?v=7">
+    <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
     <header class="head">
@@ -39,6 +40,7 @@
                 <span id="sFile">No program</span>
                 <span id="stale" hidden>Edited, not assembled yet</span>
             </div>
+            <p class="offer" id="offer" role="status" hidden><span id="offerText"></span><button class="plain" id="btnOffer" type="button">Open it</button></p>
             <div class="editor">
                 <div class="gutter" id="gutter" aria-hidden="true"></div>
                 <textarea id="code" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" aria-label="Assembly source" placeholder="; Paste or drop an .asm or .s file here"></textarea>
@@ -152,7 +154,7 @@
     <script src="parser.js?v=2"></script>
     <script src="opcodes.js?v=2"></script>
     <script src="samples.js?v=2"></script>
-    <script src="engine.js?v=5"></script>
+    <script src="engine.js?v=6"></script>
     <script src="app.js?v=6"></script>
 </body>
 </html>

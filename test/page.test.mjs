@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { deflateRawSync } from 'node:zlib';
 
 const source = readFileSync(new URL('../public/engine.js', import.meta.url), 'utf8');
 
@@ -63,4 +64,59 @@ test('explanations follow the instruction as written', () => {
   assert.match(line('rep movsb').about, /rep prefix/);
   assert.equal(line('movsd xmm0, [x]').about, '', 'the SSE instruction is not the string one');
   assert.equal(line('frobnicate eax').about, '');
+});
+
+const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+const between = (from, to) => {
+  const start = app.indexOf(from);
+  const end = app.indexOf(to, start);
+  assert.ok(start > 0 && end > start, `${from} is still there`);
+  return app.slice(start, end);
+};
+
+test('a short link cannot unpack to more than a file may hold', async () => {
+  const window = { CompressionStream, DecompressionStream };
+  const links = vm.runInNewContext(`${between('const TOO_BIG', 'function clearLinkHash')}; ({ encodeLink, decodeLink })`, {
+    window, CompressionStream, DecompressionStream, Blob, TextEncoder, TextDecoder, URLSearchParams, Uint8Array, atob, btoa, MAX_FILE_BYTES: 512 * 1024
+  });
+  const text = 'mov eax, 1 ; h\u00e9llo\n';
+  const back = await links.decodeLink(await links.encodeLink(text, 'a b.asm'));
+  assert.equal(back.text, text);
+  assert.equal(back.name, 'a b.asm');
+  const huge = '#src=' + deflateRawSync(Buffer.alloc(100_000_000, 97)).toString('base64url');
+  const before = process.memoryUsage().rss;
+  await assert.rejects(links.decodeLink(huge), /too big/);
+  assert.ok(process.memoryUsage().rss - before < 80e6, 'it stopped early');
+  await assert.rejects(links.decodeLink('#src=AAAA'));
+});
+
+test('a program shared in the room does not take the place of a listing typed here', () => {
+  const parts = {};
+  const $ = (id) => (parts[id] ??= { hidden: true, textContent: '', addEventListener(_, run) { this.click = run; } });
+  const $code = { value: 'sample' };
+  const viewer = {};
+  const asked = [];
+  const page = {
+    $, $code, viewer, clearLinkHash() {}, notice() {}, answer: false,
+    confirm: (text) => { asked.push(text); return page.answer; },
+    setSource(text) { $code.value = text; page.type(false); }
+  };
+  vm.createContext(page);
+  vm.runInContext(`let edited = false; function type(on) { edited = on; } ${between('function mayReplace', 'function setSource')} { ${between('    let offered = null;', '    viewer.onLock')} }`, page);
+  const share = (source) => viewer.onShared({ source, filename: 'b.asm', by: 'user1' });
+
+  share('one');
+  assert.equal($code.value, 'one', 'nothing typed yet, so it opens');
+  $code.value = 'my work';
+  page.type(true);
+  share('two');
+  assert.equal($code.value, 'my work');
+  assert.equal(parts.offer.hidden, false);
+  assert.match(parts.offerText.textContent, /user1 shared b\.asm/);
+  parts.btnOffer.click();
+  assert.equal($code.value, 'my work', 'said no');
+  page.answer = true;
+  parts.btnOffer.click();
+  assert.equal($code.value, 'two');
+  assert.equal(asked.length, 2);
 });

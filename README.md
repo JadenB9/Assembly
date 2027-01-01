@@ -17,7 +17,7 @@ npm install
 npm run dev         # http://localhost:3001
 ```
 
-`npm test` runs the parser tests. The scene boots with the hello-world
+`npm test` runs the tests. The scene boots with the hello-world
 sample so it isn't empty; the picker in the sidebar has a few more (loops
 with local labels, 64-bit string ops, `gcc -S` output, a bubble sort), or
 drop one of your own `.asm` files onto the page. The local server also
@@ -56,19 +56,21 @@ that line number red and is counted in the line under the editor —
 base64) and copies it, so a program can be shared with a URL and nothing
 ever touches a server. **Download** saves whatever is in the editor as a
 file. **Share with room** pushes the code to everyone in the multiplayer room.
+Somebody who has typed in their own listing keeps it and gets a button to open
+yours. Opening a sample, a file or a link over typed changes asks first.
 
 ## Light and dark
 
 The theme button in the title bar switches the theme. It uses the
 same `localStorage.theme` key as the rest of j4den.com, so the choice
-carries across the site, and with nothing saved it follows the device.
+carries across the site, and with nothing saved it is dark.
 Block colors stay the same in both themes so the legend keeps its
 meaning; the backdrop, fog and grid change in place.
 
 ## How the layout works
 
-Instructions are grouped by section (`.text`, `.data`, …) and each
-section spirals around its own column so you can walk between them.
+Every line is a step of one spiral staircase, in program order, and a
+ring around it marks where each section (`.text`, `.data`, …) starts.
 Jumps are drawn as arcs from the `jmp` to the label it targets, so you
 can see control flow at a glance. Color roughly means instruction
 category: data movement (`mov`, `push`, …), arithmetic, compares,
@@ -106,4 +108,17 @@ public/
   samples.js         The built-in sample programs
   fonts/             IBM Plex Sans, Space Grotesk and JetBrains Mono, with their license
   vendor/three.min.js
+scripts/copy-to-site.mjs   Copies public/ into the j4den.com site repo
 ```
+
+## Putting it on j4den.com
+
+```bash
+node scripts/copy-to-site.mjs ../j4den/frontend/public/assembly
+```
+
+The site has the typefaces once, in `/fonts/`, so the copy leaves `fonts/` out and
+points there. Nothing else differs: whatever is changed in the site's copy has to be
+changed here too, or the next copy takes it back. Raise the `?v=` number of each
+changed file in `index.html`. The live room is a worker in the site repo
+(`workers/multiplayer`).

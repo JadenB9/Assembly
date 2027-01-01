@@ -25,11 +25,10 @@ const COLORS = {
 // Blocks are plain boxes with colored lettering. Labels and sections are the other way
 // round, so the places a program jumps to stand out.
 const THEMES = {
-    light: { bg: 0xffffff, ground: 0xffffff, grid: 0xe4e4e4, ring: 0xa3a3a3, arc: 0xb0301c, picked: 0x0a0a0a, block: 0xf1f1f1, hover: 0xd9d9d9, solid: 0x1d1d1d, onSolid: 0xffffff },
-    dark:  { bg: 0x181a1b, ground: 0x181a1b, grid: 0x2a2e30, ring: 0x575e61, arc: 0xf0897a, picked: 0xffffff, block: 0x2c3133, hover: 0x464d50, solid: 0xe8e5e1, onSolid: 0x181a1b },
-    black: { bg: 0x0a0a0a, ground: 0x0a0a0a, grid: 0x1f1f1f, ring: 0x454545, arc: 0xf0897a, picked: 0xffffff, block: 0x242424, hover: 0x3d3d3d, solid: 0xf2f2f2, onSolid: 0x0a0a0a }
+    light: { bg: 0xf2f1ef, ground: 0xf2f1ef, grid: 0xdedcd8, ring: 0x9f9c96, arc: 0xb0301c, picked: 0x191816, block: 0xfaf9f8, hover: 0xdad7d2, solid: 0x26241f, onSolid: 0xfaf9f8 },
+    dark:  { bg: 0x181a1b, ground: 0x181a1b, grid: 0x2a2e30, ring: 0x575e61, arc: 0xf0897a, picked: 0xffffff, block: 0x2c3133, hover: 0x464d50, solid: 0xe8e5e1, onSolid: 0x181a1b }
 };
-const themeOf = (name) => (name !== 'light' && document.documentElement.dataset.shade === 'black' ? THEMES.black : THEMES[name]);
+const themeOf = (name) => THEMES[name];
 const isSolid = (node) => node.kind === 'section' || node.kind === 'label';
 const pageTheme = () => (document.documentElement.dataset.theme === 'light' ? 1 : 0);
 
@@ -345,6 +344,8 @@ class AssemblyViewer {
         this._watchDpr();
 
         const dom = this.renderer.domElement;
+        // A phone may drop the drawing while the page is in the background; nothing else would redraw it.
+        dom.addEventListener('webglcontextrestored', () => { this._dirty = true; });
         dom.addEventListener('pointerdown', (e) => this._onPointerDown(e));
         dom.addEventListener('pointermove', (e) => this._onPointerMove(e));
         dom.addEventListener('pointerup', (e) => this._onPointerUp(e));
